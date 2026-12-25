@@ -1,0 +1,20 @@
+{
+  "name": "ciallo",
+  "version": "1.0.0",
+  "description": "Windows 版 Codex 的本地用量条。查看缓存命中率、输出速度估算、上下文和每轮 token 用量。",
+  "author": { "name": "KEEL-xiaoma" },
+  "homepage": "https://github.com/KEEL-xiaoma/ciallo",
+  "repository": "https://github.com/KEEL-xiaoma/ciallo",
+  "license": "MIT",
+  "keywords": ["codex", "windows", "cache", "tokens", "status"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Ciallo",
+    "shortDescription": "在 Codex 窗口底部查看缓存、速度和上下文",
+    "longDescription": "Windows 本地状态栏。单击展开最近请求、本轮与会话的用量明细。数据来自 Codex 的本地会话记录。",
+    "developerName": "KEEL-xiaoma",
+    "category": "Productivity",
+    "brandColor": "#169477",
+    "defaultPrompt": ["显示 Ciallo 用量条", "解释 Ciallo 的缓存命中率"]
+  }
+}

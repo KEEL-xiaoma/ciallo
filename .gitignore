@@ -1,0 +1,10 @@
+/.build/
+/dist/
+*.exe
+*.pdb
+*.user
+*.zip
+*.jsonl
+.env*
+Thumbs.db
+Desktop.ini
