@@ -25,12 +25,13 @@ namespace Ciallo
                 FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
         }
 
-        public bool Poll()
+        public bool Poll(Func<bool> cancelled = null)
         {
             using (var f = Open(Path))
             {
                 var birth = File.GetCreationTimeUtc(Path);
-                if (f.Length < offset || birth != created)
+                bool reset = f.Length < offset || birth != created;
+                if (reset)
                 {
                     created = birth;
                     offset = 0;
@@ -38,12 +39,13 @@ namespace Ciallo
                     pending.SetLength(0);
                     clipping = false;
                 }
-                if (f.Length == offset) return false;
+                if (f.Length == offset) return reset;
                 f.Position = offset;
                 // Keep a pass finite even with a continuously writing client.
                 long end = f.Length;
                 while (f.Position < end)
                 {
+                    if (cancelled != null && cancelled()) return false;
                     int count = f.Read(block, 0, (int)Math.Min(block.Length, end - f.Position));
                     if (count == 0) break;
                     int start = 0;
@@ -107,12 +109,16 @@ namespace Ciallo
                     header = Encoding.UTF8.GetString(buf, 0, end < 0 ? n : end);
                 }
                 if (Meter.Field(header, "type") != "session_meta") return null;
+                string recorded = Meter.Field(header, "id");
+                if (recorded != null && !String.Equals(recorded, id.ToString(), StringComparison.OrdinalIgnoreCase))
+                    return null;
                 string from = Meter.Field(header, "originator") ?? "";
                 string src = Meter.Field(header, "source") ?? "";
                 if (header.Contains("\"subagent\"") || header.Contains("\"parent_thread_id\"") ||
                     !(from.Equals("Codex Desktop", StringComparison.OrdinalIgnoreCase) ||
                       from.Equals("ChatGPT Desktop", StringComparison.OrdinalIgnoreCase) ||
                       from.Equals("codex_desktop", StringComparison.OrdinalIgnoreCase) ||
+                      from.Equals("codex_work_desktop", StringComparison.OrdinalIgnoreCase) ||
                       (from == "" && src == "vscode"))) return null;
                 return new Session { Id = id.ToString(), File = file, Modified = System.IO.File.GetLastWriteTimeUtc(file) };
             }
@@ -161,107 +167,158 @@ namespace Ciallo
         }
     }
 
-    // Single worker owns the mutable decoder. The UI sees immutable snapshots.
+    // One decoder thread owns the mutable tail. Selecting a new target clears
+    // the published frame synchronously, even if the old file is still loading.
     public sealed class Monitor : IDisposable
     {
         private readonly Library library;
-        private readonly string hintPath;
+        private readonly object gate = new object();
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private readonly Thread thread;
         private FileSystemWatcher watcher;
         private volatile bool stopping, rescan = true;
         private volatile string pinned;
+        private string followed;
+        private volatile int revision;
         public volatile List<Session> Sessions = new List<Session>();
         public volatile Snapshot Current = new Snapshot();
-        public string Pin { get { return pinned; } set { pinned = value; rescan = true; wake.Set(); } }
 
-        public Monitor(string home, string hint)
+        public Monitor(string home)
         {
             library = new Library(home);
-            hintPath = hint;
             thread = new Thread(Run) { IsBackground = true, Name = "Ciallo.Reader" };
             thread.Start();
         }
 
+        public string Pin
+        {
+            get { return pinned; }
+            set
+            {
+                lock (gate)
+                {
+                    if (pinned == value) return;
+                    pinned = value;
+                    Select();
+                }
+            }
+        }
+
+        // Called with a verified desktop route, or null when it is unknown.
+        public bool Follow(string id)
+        {
+            lock (gate)
+            {
+                if (followed == id) return false;
+                followed = id;
+                if (pinned != null) return false;
+                Select();
+                return true;
+            }
+        }
+        private void Select()
+        {
+            revision++;
+            Current = new Snapshot { Selecting = pinned == null && followed == null };
+            rescan = true;
+            wake.Set();
+        }
+        private void Publish(int version, Snapshot result)
+        {
+            lock (gate)
+                if (!stopping && revision == version) Current = result;
+        }
+        private void Notify(bool scan)
+        {
+            lock (gate)
+            {
+                if (stopping) return;
+                if (scan) rescan = true;
+                wake.Set();
+            }
+        }
         private void Watch()
         {
             if (watcher != null || !Directory.Exists(library.Root)) return;
             watcher = new FileSystemWatcher(library.Root, "rollout-*.jsonl");
             watcher.IncludeSubdirectories = true;
-            watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName;
-            FileSystemEventHandler changed = delegate(object sender, FileSystemEventArgs a) {
+            watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size;
+            watcher.Changed += delegate(object sender, FileSystemEventArgs a) {
                 var s = Current.Session;
-                if (s == null || (pinned == null && s.File != a.FullPath)) rescan = true;
+                if (s != null && String.Equals(s.File, a.FullPath, StringComparison.OrdinalIgnoreCase))
+                    Notify(false);
             };
-            watcher.Changed += changed;
-            watcher.Created += changed;
-            watcher.Error += delegate { rescan = true; };
+            watcher.Created += delegate { Notify(true); };
+            watcher.Deleted += delegate { Notify(true); };
+            watcher.Renamed += delegate { Notify(true); };
+            watcher.Error += delegate { Notify(true); };
             watcher.EnableRaisingEvents = true;
         }
 
         private void Run()
         {
             Tail tail = null;
-            DateTime nextScan = DateTime.MinValue, lastHint = DateTime.MinValue;
-            string selected = null;
+            Session active = null;
+            DateTime nextScan = DateTime.MinValue;
+            int loaded = -1;
             while (!stopping)
             {
+                int version;
+                string target;
+                bool scan;
+                lock (gate)
+                {
+                    version = revision;
+                    target = pinned ?? followed;
+                    scan = rescan;
+                    rescan = false;
+                }
                 try
                 {
                     try { Watch(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                     var now = DateTime.UtcNow;
-                    var hintTime = File.GetLastWriteTimeUtc(hintPath);
-                    if (hintTime > lastHint)
+                    if (scan || loaded != version || now >= nextScan)
                     {
-                        lastHint = hintTime;
-                        if (now - hintTime < TimeSpan.FromMinutes(10) && File.Exists(hintPath))
-                        {
-                            Guid g;
-                            if (Guid.TryParseExact(File.ReadAllText(hintPath).Trim(), "D", out g))
-                            {
-                                selected = g.ToString();
-                                rescan = true;
-                            }
-                        }
-                    }
-                    if (rescan || now >= nextScan)
-                    {
-                        rescan = false;
-                        var fixedId = pinned;
-                        var list = library.Recent(fixedId ?? selected);
+                        var list = library.Recent(target);
+                        if (version != revision) continue;
                         Sessions = list;
-                        Session active = list.FirstOrDefault(x => x.Id == (fixedId ?? selected));
-                        if (active == null && fixedId == null) active = list.FirstOrDefault();
-                        if (active != null && (tail == null || active.File != tail.Path))
+                        active = target == null ? null : list.FirstOrDefault(x => x.Id == target);
+                        nextScan = now.AddSeconds(target != null && active == null ? 1 : watcher == null ? 4 : 30);
+                        if (active == null)
+                        {
+                            tail = null;
+                            if (Current.Session != null || Current.Error != null)
+                                Publish(version, new Snapshot { Selecting = target == null });
+                        }
+                        else if (tail == null || active.File != tail.Path || loaded != version)
                         {
                             tail = new Tail(active.File);
-                            tail.Poll();
-                            Current = new Snapshot(active, tail.Data);
+                            Publish(version, new Snapshot { Selecting = false });
                         }
-                        if (active == null) { tail = null; Current = new Snapshot(); }
-                        // Without a fresh prompt signal, follow the last active desktop conversation.
-                        if (now - hintTime > TimeSpan.FromSeconds(15)) selected = null;
-                        nextScan = now.AddSeconds(watcher == null ? 4 : 30);
+                        loaded = version;
                     }
-                    if (tail != null && tail.Poll()) Current = new Snapshot(Current.Session, tail.Data);
+                    if (active != null && tail != null)
+                    {
+                        bool changed = tail.Poll(() => stopping || version != revision);
+                        if (changed || Current.Session == null) Publish(version, new Snapshot(active, tail.Data));
+                    }
                 }
                 catch (Exception ex)
                 {
                     if (ex is OutOfMemoryException) throw;
-                    Current = new Snapshot { Error = "暂时读不到用量" };
+                    Publish(version, new Snapshot { Error = "暂时读不到用量", Selecting = false });
                     tail = null;
                     rescan = true;
                 }
-                wake.WaitOne(Current.Error == null ? 650 : 2500);
+                wake.WaitOne(Current.Error == null ? 650 : 1800);
             }
             if (watcher != null) watcher.Dispose();
         }
 
         public void Dispose()
         {
-            stopping = true;
-            wake.Set();
-            if (thread.Join(400)) wake.Dispose();
+            lock (gate) { stopping = true; wake.Set(); }
+            if (thread.Join(500)) wake.Dispose();
         }
     }
 
@@ -270,7 +327,9 @@ namespace Ciallo
         public Session Session;
         public Meter Data;
         public string Error;
-        public Snapshot() { Data = new Meter(); }
+        public bool Selecting;
+        public bool Ready { get { return Error == null && Session != null && Data.Turn != null; } }
+        public Snapshot() { Data = new Meter(); Selecting = true; }
         public Snapshot(Session s, Meter m) { Session = s; Data = m.Copy(); }
     }
 }

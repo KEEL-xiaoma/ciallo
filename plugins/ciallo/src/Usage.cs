@@ -161,7 +161,9 @@ namespace Ciallo
                     Started = stepStart = time;
                     modelEnd = null;
                     FirstMs = ElapsedMs = null;
-                    Turn = null;
+                    Last = Turn = null;
+                    Updated = null;
+                    Quota = null;
                     Speed = null;
                     measuredSeconds = 0;
                     measuredTokens = 0;
@@ -178,6 +180,7 @@ namespace Ciallo
                     stepStart = modelEnd = null;
                     break;
                 case "token_count":
+                    if (turnId != null && p.turn_id != null && turnId != p.turn_id) return;
                     Update(p, time);
                     break;
             }

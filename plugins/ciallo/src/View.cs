@@ -103,7 +103,157 @@ namespace Ciallo
             }
         }
 
-        public void Draw(Graphics canvas, int width, Snapshot snap, bool open, bool mini, bool pinned, bool hover)
+        public static string Message(Snapshot s)
+        {
+            if (s.Error != null) return s.Error;
+            if (s.Selecting) return "等待识别对话";
+            if (s.Session == null) return "正在同步用量";
+            if (s.Data.Running) return "等待本轮用量";
+            return "本轮暂无用量";
+        }
+
+        private void Header(int w, Snapshot s, bool pinned)
+        {
+            var d = s.Data;
+            Label(pinned ? "固定对话" : "当前对话", title, ink, 16, 9, 72, 24);
+            if (s.Ready)
+            {
+                string state = d.Aborted ? "已中断" : d.Running ? "生成中" : "已完成";
+                Label(state + "  ·  " + d.Steps + " 步", small, gray, 94, 10, w-226, 24);
+            }
+            string source = s.Session == null ? "Ciallo" : "Ciallo  ·  " + s.Session.ShortId;
+            Label(source, small, gray, w-132, 10, 116, 24, true);
+        }
+
+        private void Center(string text, Font font, Color color, int w, int y, int h)
+        {
+            using (var format = new StringFormat(StringFormat.GenericTypographic))
+            using (var brush = new SolidBrush(color))
+            {
+                format.Alignment = format.LineAlignment = StringAlignment.Center;
+                format.FormatFlags = StringFormatFlags.NoWrap;
+                g.DrawString(text, font, brush, Box(10,y,w-20,h), format);
+            }
+        }
+
+        // Draw in logical pixels. The strip and the panel use the same orbit;
+        // there are no external assets, animation frames or simulated progress.
+        private void Spark(float x, float y, float r, Color color)
+        {
+            float k = r * .14f, h = r * 1.18f;
+            using (var path = new GraphicsPath())
+            using (var b = new SolidBrush(color))
+            {
+                path.AddBezier(x,y-h, x+k,y-k, x+k,y-k, x+r,y);
+                path.AddBezier(x+r,y, x+k,y+k, x+k,y+k, x,y+h);
+                path.AddBezier(x,y+h, x-k,y+k, x-k,y+k, x-r,y);
+                path.AddBezier(x-r,y, x-k,y-k, x-k,y-k, x,y-h);
+                path.CloseFigure();
+                g.FillPath(b,path);
+            }
+        }
+
+        private void Orbit(float x, float y, float rx, float ry, bool panel, long elapsed)
+        {
+            var state = g.Save();
+            try
+            {
+                g.ScaleTransform(scale,scale);
+                g.TranslateTransform(x,y);
+                double t = Math.Min(7500,elapsed) * .001;
+                double sweep = 1 - Math.Pow(Math.Max(0,1-t/1.12),3);
+                float pulse = (float)(.5 + .5 * Math.Sin(t*3.8 - .9));
+                float size = (panel ? 19f : 6.3f) * (.72f + .26f*(float)sweep + .12f*pulse);
+                float lift = panel ? 20f : 4.5f;
+                float slope = -lift / rx;
+                float halo = size * (panel ? 2.65f : 1.8f);
+                using (var path = new GraphicsPath())
+                {
+                    path.AddEllipse(-halo,-halo,halo*2,halo*2);
+                    using (var glow = new PathGradientBrush(path))
+                    {
+                        glow.CenterColor = Color.FromArgb(58,accent);
+                        glow.SurroundColors = new[] {Color.FromArgb(0,accent)};
+                        g.FillPath(glow,path);
+                    }
+                }
+                using (var path = new GraphicsPath())
+                using (var pen = new Pen(Color.FromArgb(panel ? 94 : 106,accent),panel ? 1 : .85f))
+                {
+                    path.AddEllipse(-rx,-ry,rx*2,ry*2);
+                    using (var shear = new Matrix(1,slope,0,1,0,0)) path.Transform(shear);
+                    g.DrawPath(pen,path);
+                    if (panel)
+                    {
+                        using (var second = new Matrix(1.12f,-slope*1.85f,0,.72f,0,0)) path.Transform(second);
+                        pen.Color = Color.FromArgb(43,accent);
+                        g.DrawPath(pen,path);
+                    }
+                }
+                for (int i=0; i<3; i++)
+                {
+                    double a = i*2.094 + .7 + sweep*4.9 + t*1.12;
+                    float reach = i==0 ? 1f : (float)(1-sweep);
+                    if (i!=0 && reach*rx < size*.85f) continue;
+                    Color c = i==1 ? alert : accent;
+                    float r = (panel ? 2.8f : 1.5f) * (i==0 ? 1f : .73f);
+                    using (var dot = new SolidBrush(c))
+                    {
+                        for (int j=6;j>=0;j--)
+                        {
+                            double angle = a - j*.092;
+                            float xx = reach * rx * (float)Math.Cos(angle);
+                            float yy = reach * ry * (float)Math.Sin(angle) + xx*slope;
+                            float radius = r * (1-j*.125f);
+                            dot.Color = Color.FromArgb(245-j*34,c);
+                            g.FillEllipse(dot,xx-radius,yy-radius,2*radius,2*radius);
+                        }
+                    }
+                }
+                Spark(0,0,size,accent);
+                if (panel)
+                {
+                    Spark(0,0,size*.36f,bg);
+                    Spark(rx*.64f,-34,3+pulse*2,alert);
+                    Spark(-rx*.72f,31,4-pulse,accent);
+                    Spark(-rx*.40f,-32,2.6f,Color.FromArgb(150,accent));
+                    Spark(rx*.42f,34,2.2f,Color.FromArgb(160,accent));
+                }
+                else if (rx >= 23)
+                {
+                    Spark(rx*.46f,-5,1.8f+pulse*.7f,alert);
+                    Spark(-rx*.56f,5,1.7f,accent);
+                }
+            }
+            finally { g.Restore(state); }
+        }
+
+        private void Waiting(int w, int y, Snapshot s, bool pinned, long elapsed)
+        {
+            string msg = Message(s);
+            if (elapsed >= 7500 && s.Error == null && s.Session == null)
+                msg = s.Selecting ? "右键固定对话" : "等待本地记录";
+            if (y > 0)
+            {
+                Header(w,s,pinned);
+                Orbit(w/2f,133,Math.Min(104,w/3f),22,true,elapsed);
+                Center(msg,title,s.Error == null ? ink : alert,w,196,26);
+                string note = s.Selecting ? "打开本地对话，或右键固定会话" :
+                    s.Error != null ? "正在重试，可右键切换会话" :
+                    s.Session == null ? "等待本地会话记录" : "收到新的用量记录后自动显示";
+                Center(note,normal,gray,w,226,22);
+                Label("单击收起    ·    拖动定位    ·    右键设置",small,gray,16,319,w-32,19);
+                Line(15,y,w-15,y);
+            }
+            Label(pinned ? "固定对话" : "当前对话",strong,ink,13,y,55,BarHeight);
+            float end = w - (s.Error == null ? 94 : 105);
+            float start = 75;
+            if (end > start + 26) Orbit((end+start)/2,y+13,Math.Min(61,(end-start)/2),5.1f,false,elapsed);
+            else Spark((end+start)*scale/2,(y+13)*scale,5*scale,accent);
+            Label(msg,normal,s.Error == null ? gray : alert,w-111,y,98,BarHeight,true);
+        }
+
+        public void Draw(Graphics canvas, int width, Snapshot snap, bool open, bool mini, bool pinned, bool hover, long elapsed = 7500)
         {
             g = canvas;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -112,17 +262,21 @@ namespace Ciallo
             var data = snap.Data;
             int y = open ? PanelHeight : 0;
             Card(Box(0, 0, width, y + BarHeight), open ? 14 : 13, bg, true);
-            if (open) Details(width, snap, pinned);
-            if (open) Line(15, y, width-15, y);
-            using (var brush = new SolidBrush(data.Running ? accent : gray))
-                g.FillEllipse(brush, Box(11, y + 10, 6, 6));
-            if (snap.Error != null || data.Turn == null)
+            if (!snap.Ready)
             {
-                string msg = snap.Error ?? (data.Running ? "等待本轮用量…" : "等待 Codex 上报用量");
-                Label(msg, normal, gray, 25, y, width-35, BarHeight);
+                Waiting(width,y,snap,pinned,elapsed);
                 return;
             }
-
+            if (open) Details(width, snap, pinned);
+            if (open) Line(15, y, width-15, y);
+            if (elapsed < 290)
+            {
+                float fade = 1 - elapsed/290f;
+                Spark(14*scale,(y+13)*scale,(3+4.5f*fade)*scale,accent);
+            }
+            else
+                using (var brush = new SolidBrush(data.Running ? accent : gray))
+                    g.FillEllipse(brush, Box(11, y + 10, 6, 6));
             var t = data.Turn;
             Label("缓存", normal, gray, 24, y, 28, BarHeight);
             Label(Fmt.Percent(t.Hit), strong, accent, 53, y, 55, BarHeight);
@@ -173,11 +327,7 @@ namespace Ciallo
         private void Details(int w, Snapshot snap, bool pinned)
         {
             var d = snap.Data;
-            Label("Ciallo", title, ink, 16, 9, 65, 24);
-            string state = d.Aborted ? "已中断" : d.Running ? "生成中" : d.Updated.HasValue ? "已完成" : "等待中";
-            string source = (pinned ? "已固定" : "最近活跃") + (snap.Session == null ? "" : "  ·  " + snap.Session.ShortId);
-            Label(state + "  ·  " + d.Steps + " 步", small, gray, 80, 10, 120, 24);
-            Label(source, small, gray, w-164, 10, 148, 24, true);
+            Header(w,snap,pinned);
 
             int col = (w - 104) / 3, first = w-16-col*3;
             var groups = new[] { d.Last, d.Turn, d.Total };

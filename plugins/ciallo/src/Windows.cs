@@ -32,6 +32,14 @@ namespace Ciallo
         public float Scale = 1;
         public Rectangle Bounds;
 
+        [DllImport("user32.dll")]
+        private static extern bool SystemParametersInfo(uint action, uint unused, out int value, uint flags);
+        public static bool MotionAllowed()
+        {
+            int enabled;
+            return !SystemParametersInfo(0x1042, 0, out enabled, 0) || enabled != 0;
+        }
+
         public static void DpiAware()
         {
             try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; }

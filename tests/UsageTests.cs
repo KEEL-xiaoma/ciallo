@@ -49,6 +49,8 @@ internal static class UsageTests
         Assert(!m.Running && m.FirstMs == 612 && m.ElapsedMs == 18000, "turn timing");
         m.Feed(Event(19, "\"type\":\"task_started\",\"turn_id\":\"2\""));
         Assert(m.Turn == null && m.Total.Hit == 17 && !m.FirstMs.HasValue && m.Steps == 0, "separate turns");
+        m.Feed(Report(20, big, total).Replace("\"type\":\"token_count\"", "\"type\":\"token_count\",\"turn_id\":\"1\""));
+        Assert(m.Turn == null && m.Last == null && m.Updated == null, "ignore a late previous turn report");
         m.Feed(Report(20, big, total));
         Assert(m.Turn == null, "stale counters on turn boundary");
         m.Feed(Report(21, Counts(0, 0, 0), "null"));
@@ -88,6 +90,8 @@ internal static class UsageTests
             Assert(tail.Poll() && tail.Data.Steps == 2 && tail.Data.Turn.Hit == 17, "incremental append");
             File.WriteAllText(path, start + "\n" + Report(1, small, small) + "\n", utf8);
             Assert(tail.Poll() && tail.Data.Steps == 1, "truncation");
+            File.WriteAllText(path, "", utf8);
+            Assert(tail.Poll() && tail.Data.Turn == null && !tail.Poll(), "truncate to empty invalidates usage");
         }
         finally { File.Delete(path); File.Delete(child); Directory.Delete(testRoot, true); }
         Console.WriteLine("{0} checks passed.", checks);

@@ -1,11 +1,15 @@
 # Ciallo
 
-给 Windows 版 Codex 加一条像 DeepSeek Harness 的本地用量栏。写代码时扫一眼缓存和速度，单击就能分开看最近请求、本轮和整个会话。
+Ciallo 是 Windows 版 Codex 的本地用量悬浮窗。它跟随当前对话，显示缓存命中率、输出速度、输入和输出 token 及上下文占用。单击可对比最近请求、本轮和整个会话。
 
-![Ciallo 精简栏与输入输出量](docs/strip.png)
+![切换对话时，旧用量清空，星轨出现，随后显示新对话的统计](docs/switch.gif)
+
+*深浅两种外观使用同一组模拟数据。同步时长由本地记录决定。*
 
 <details>
 <summary>查看展开后的用量面板（模拟数据）</summary>
+
+![Ciallo 用量栏](docs/strip.png)
 
 ![Ciallo 用量面板，展示三个统计范围](docs/details.png)
 
@@ -28,12 +32,24 @@ codex plugin marketplace add KEEL-xiaoma/ciallo --ref main
 codex plugin add ciallo@ciallo-local
 ```
 
+### 从旧版升级
+
+已有的启动脚本会复用本机程序。先在新版源码目录打开 PowerShell，运行 `.\tests\test.cmd`。测试通过后，从托盘右键退出 Ciallo，再在同一目录运行以下命令。位置和外观设置会保留。
+
+```powershell
+$folder = Join-Path $env:LOCALAPPDATA 'Ciallo'
+Copy-Item -LiteralPath '.\.build\Ciallo.exe' -Destination (Join-Path $folder 'Ciallo-1.0.0.exe') -ErrorAction Stop
+.\Start.cmd
+```
+
 ## 使用
 
 - **单击**展开明细，再点一次收起。悬停显示简短说明。**拖动**能调整位置。
 - **右键**切换精简模式、跟随系统 / 浅色 / 深色、重置位置，或按时间和会话 ID 末六位固定会话。
 - 绿色圆点表示正在执行，灰色表示本轮已结束。↑ 和 ↓ 是本轮输入、输出 token。右侧圆环表示上下文占用。
-- 默认跟随最近活跃的本地桌面会话。并行任务可能改变最近活跃会话。只切换到历史标签页也可能没有新事件，此时请用右键固定。
+- 默认**跟随当前对话**。桌面端更新本地对话标识后，用量条会清空旧数字，等对应会话上报用量。后台任务写入不会切走当前对话。展开面板左上角显示「当前对话」或「固定对话」。
+- 同步时显示本地矢量星轨，收到数据就显示，长时间等待会停止动画。关闭 Windows 动画效果时使用静态图标。
+- 切换后可能有短暂延迟，取决于桌面端保存导航状态的时间。当前版本使用客户端最后保存的本地路由，多窗口可能共用这一项。无法确定对话时，右键按时间和 ID 末六位固定，之后可选「跟随当前对话」恢复。
 - 切到其他应用时用量栏会隐藏。系统托盘的绿色 C 图标可控制显示和退出。选择退出后，双击 **Start.cmd** 可恢复。
 - 双击 **Uninstall.cmd** 可退出程序、移除本插件和本地市场配置，并清理 Ciallo 的偏好及编译产物。源码目录保留。
 
@@ -42,7 +58,7 @@ codex plugin add ciallo@ciallo-local
 | 字段 | 计算方式 |
 | --- | --- |
 | 缓存命中率 | 同一范围内，缓存读取 token 总量 ÷ 输入 token 总量。按 token 加权，输入为零或缺字段时显示 — |
-| 最近请求 | 最近一次有效的 `last_token_usage`。本轮第一步尚未返回时，可能属于上一轮 |
+| 最近请求 | 本轮最近一次有效的 `last_token_usage`。本轮第一步尚未返回时显示等待状态 |
 | 本轮 | 从 `task_started` 开始逐步累加，重复的累计用量只计一次。输入可能重复包含同一段上下文 |
 | 整个会话 | 优先使用 Codex 上报的 `total_token_usage`。没有累计值时使用已读各步的和 |
 | 上下文 | 最近请求的 token 总数 ÷ `model_context_window`，是用量估计，压缩后会变化 |
@@ -56,9 +72,10 @@ codex plugin add ciallo@ciallo-local
 
 这是一个 [Codex 插件](https://developers.openai.com/codex/plugins/build/)和一个原生 Windows 小窗口。用量栏浮在前台 Codex 窗口底部，尝试根据系统提供的编辑框边界对齐。获取不到边界时使用底部居中位置，可手动拖动。它不会改写客户端文件、向网页注入脚本、开启调试端口或代理模型请求。
 
-- 插件通过 [UserPromptSubmit](https://developers.openai.com/codex/hooks/) 启动本机程序。钩子收到标准输入后只提取合法的会话 UUID，不把提示词传给用量栏。启动脚本不向对话追加文本。
+- 插件通过 [UserPromptSubmit](https://developers.openai.com/codex/hooks/) 启动本机程序。钩子校验会话 UUID，不再以提交提示的会话决定显示目标，不保存提示词或向对话追加文本。
+- 程序使用 Windows 自带的 WinSQLite 只读查询 `%CODEX_HOME%\.codex-global-state.sqlite` 中的 `desktop-last-route-v1`，仅接受 `/local/<UUID>`。缺少该项、多个账户的记录有歧义、找不到文件或格式不支持时，保持等待，可手动固定。
 - 程序只读扫描 `%CODEX_HOME%\sessions`，未设置时使用 `%USERPROFILE%\.codex\sessions`。会话文件本身含有聊天内容。解析器按行筛选会话元数据、时间和用量，不复制会话或写出正文。
-- 程序仅在 `%LOCALAPPDATA%\Ciallo` 下保留编译产物、最近提示的会话 UUID、布局偏好和退出标记。插件运行期间不发起网络请求，不设置开机自启。
+- 程序仅在 `%LOCALAPPDATA%\Ciallo` 下保留编译产物、布局偏好和退出标记。旧版留下的 `session.id` 不再读取。插件运行期间不发起网络请求，不设置开机自启。
 - 桌面客户端名称、辅助功能树或 JSONL 格式的更新可能影响定位和统计。远程云端任务、浏览器版 ChatGPT 和普通 CLI 会话不在默认范围内。
 
 ## 开发和验证
@@ -69,6 +86,6 @@ codex plugin add ciallo@ciallo-local
 .\tests\test.cmd
 ```
 
-测试使用虚构数据，覆盖缓存加权、缺失值、重复事件、轮次边界、长行、分段写入、文件截断和多种 DPI 布局。构建和测试结果位于被 Git 忽略的 `.build`。本仓库预览来自同一渲染器的测试样例。
+测试使用虚构数据，覆盖只读路由识别、连续切换、后台写入、固定与恢复、缺失值、缓存加权、轮次边界、分段写入、文件截断、等待画面和多种 DPI 布局。构建和测试结果位于被 Git 忽略的 `.build`。本仓库预览来自同一渲染器的测试样例。
 
 [MIT License](LICENSE) · 独立社区项目，与 OpenAI、DeepSeek 无隶属关系。

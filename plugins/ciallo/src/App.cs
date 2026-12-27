@@ -13,10 +13,10 @@ namespace Ciallo
     internal static class App
     {
         internal static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ciallo");
-        internal static readonly string Hint = Path.Combine(Folder, "session.id");
         internal static readonly string Pause = Path.Combine(Folder, "paused");
         internal static readonly string Home = Environment.GetEnvironmentVariable("CODEX_HOME") ??
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+            Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ??
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
         private const string Key = @"Local\Ciallo.Codex.Meter.v1";
         public sealed class HookInput { public string session_id { get; set; } }
         internal static EventWaitHandle Reveal, Stop, Painted;
@@ -31,12 +31,11 @@ namespace Ciallo
         private static void Hook()
         {
             if (File.Exists(Pause)) return;
-            // The hook payload is untrusted. Carry only a validated thread GUID
-            // into the watcher; never accept a path or execute any payload text.
+            // Only a valid desktop hook can start the strip. A submission from
+            // another window or a background task must never select the target.
             var input = new JavaScriptSerializer { MaxJsonLength = 4194304 }.Deserialize<HookInput>(Console.In.ReadToEnd());
             Guid id;
             if (input == null || !Guid.TryParseExact(input.session_id,"D",out id)) return;
-            File.WriteAllText(Hint, id.ToString());
             EventWaitHandle handle;
             if (EventWaitHandle.TryOpenExisting(Key + ".reveal", out handle)) { handle.Dispose(); return; }
             Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--resident") {
@@ -66,7 +65,7 @@ namespace Ciallo
                         Placement.DpiAware();
                         Application.EnableVisualStyles();
                         Application.SetCompatibleTextRenderingDefault(false);
-                        using (var meter = new Monitor(Home, Hint))
+                        using (var meter = new Monitor(Home))
                         using (var strip = new Strip(meter))
                         using (var context = new ApplicationContext(strip))
                         {
@@ -91,7 +90,14 @@ namespace Ciallo
     {
         private readonly Monitor meter;
         private readonly Placement place = new Placement();
-        private readonly Timer tick = new Timer { Interval = 180 };
+        private readonly Timer tick = new Timer { Interval = 120 };
+        private readonly Timer motion = new Timer { Interval = 40 };
+        private readonly Stopwatch phase = Stopwatch.StartNew();
+        private readonly RouteProbe route = new RouteProbe(App.Home);
+        private IntPtr host;
+        private int hostVersion;
+        private bool probing;
+        private readonly bool animate = Placement.MotionAllowed();
         private readonly ContextMenuStrip menu = new ContextMenuStrip();
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ToolTip tips = new ToolTip { InitialDelay = 650, AutoPopDelay = 7000, ShowAlways = true };
@@ -127,6 +133,13 @@ namespace Ciallo
             };
             menu.Opening += delegate { BuildMenu(); };
             menu.Closed += delegate { RefreshStrip(); };
+            motion.Tick += delegate {
+                if (!Visible || frame == null || !animate) { motion.Stop(); return; }
+                long t = phase.ElapsedMilliseconds;
+                if (t >= (frame.Ready ? 290 : 7500) || frame.Error != null) motion.Stop();
+                else motion.Interval = t < 1500 ? 36 : 85;
+                Invalidate();
+            };
             tick.Tick += delegate {
                 if (App.Stop.WaitOne(0)) { Close(); Application.ExitThread(); return; }
                 if (App.Reveal.WaitOne(0)) { hidden = false; open = false; }
@@ -203,12 +216,12 @@ namespace Ciallo
             }, false);
             Item("重置位置", () => { dx = dy = 0; }, false);
             menu.Items.Add(new ToolStripSeparator());
-            Item("跟随最近活跃会话", () => meter.Pin = null, meter.Pin == null);
+            Item("跟随当前对话", () => { meter.Pin = null; phase.Restart(); }, meter.Pin == null);
             foreach (var s in meter.Sessions)
             {
                 var current = s;
                 string name = "固定  " + s.Modified.ToLocalTime().ToString("MM/dd HH:mm") + "  ·  " + s.ShortId;
-                Item(name, () => meter.Pin = current.Id, meter.Pin == s.Id);
+                Item(name, () => { meter.Pin = current.Id; phase.Restart(); }, meter.Pin == s.Id);
             }
             menu.Items.Add(new ToolStripSeparator());
             Item("退出，手动打开后恢复", () => {
@@ -219,15 +232,52 @@ namespace Ciallo
 
         private static int Clamp(int n, int min, int max) { return Math.Max(min, Math.Min(n,max)); }
         private int Px(int n) { return (int)Math.Round(n * scale); }
+        // Route checks run independently of the potentially large session scan.
+        // Ignore callbacks from a previous foreground window, even after A/B/A.
+        private void TrackWindow(IntPtr window)
+        {
+            if (host != window)
+            {
+                host = window;
+                hostVersion++;
+                meter.Follow(null);
+                phase.Restart();
+            }
+            if (window == IntPtr.Zero || probing) return;
+            probing = true;
+            int version = hostVersion;
+            ThreadPool.QueueUserWorkItem(delegate {
+                string id = null;
+                try { id = route.Check(version); }
+                catch (Exception ex) { if (ex is OutOfMemoryException) throw; }
+                try
+                {
+                    BeginInvoke((Action)delegate {
+                        probing = false;
+                        if (version != hostVersion || IsDisposed || Disposing) return;
+                        if (meter.Follow(id))
+                        {
+                            phase.Restart();
+                            UpdateFrame(true);
+                        }
+                    });
+                }
+                catch (InvalidOperationException) { } // Closing the form.
+            });
+        }
+
         private void RefreshStrip()
         {
             if (menu.Visible) return;
             IntPtr window = Placement.GetForegroundWindow();
             if (hidden || !place.Locate(window))
             {
+                TrackWindow(IntPtr.Zero);
+                motion.Stop();
                 if (Visible) { Hide(); open = false; hover = false; }
                 return;
             }
+            TrackWindow(window);
             DateTime now = DateTime.UtcNow;
             if (now >= nextTheme)
             {
@@ -258,26 +308,40 @@ namespace Ciallo
                 using (var outline = View.Round(new Rectangle(0,0,w,h), Px(open ? 14 : 13)))
                     Region = new Region(outline);
             }
-            var next = meter.Current;
-            bool update = frame != next || resize || !Visible || now-lastPaint > TimeSpan.FromSeconds(1);
-            frame = next;
+            UpdateFrame(resize || !Visible);
             if (!Visible) Show();
-            if (update)
+        }
+
+        private void UpdateFrame(bool force)
+        {
+            var next = meter.Current;
+            var now = DateTime.UtcNow;
+            if (!force && frame == next && now-lastPaint <= TimeSpan.FromSeconds(1)) return;
+            if (frame == null || frame.Ready != next.Ready) phase.Restart();
+            frame = next;
+            lastPaint = now;
+            if (animate && frame.Error == null && phase.ElapsedMilliseconds < (frame.Ready ? 290 : 7500))
             {
-                lastPaint = now;
-                string desc = open ? "" : "本轮缓存命中率 · 估算速度 · 输入 / 输出 · 上下文占用\n" +
-                    (meter.Pin == null ? "最近活跃" : "固定会话") +
-                    (frame.Session == null ? "" : " " + frame.Session.ShortId) + "    单击详情，右键设置";
-                if (lastTip != desc) { tips.SetToolTip(this,desc); lastTip = desc; }
-                Invalidate();
+                if (phase.ElapsedMilliseconds < 1500) motion.Interval = 36;
+                motion.Start();
             }
+            else motion.Stop();
+            string desc = open ? "" : (meter.Pin == null ? "当前对话" : "固定对话") +
+                (frame.Ready ? "  ·  " + frame.Session.ShortId +
+                    "\n本轮缓存命中率 · 估算速度 · 输入 / 输出 · 上下文占用" : "  ·  " + View.Message(frame)) +
+                "\n单击详情，右键设置";
+            if (lastTip != desc) { tips.Hide(this); tips.SetToolTip(this,desc); lastTip = desc; }
+            Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (view != null && frame != null) {
-                view.Draw(e.Graphics,logicalWidth,frame,open,mini || logicalWidth < 295,meter.Pin != null,hover);
-                if (!ready && frame.Data.Turn != null) { App.Painted.Set(); ready = true; }
+            if (view != null && frame != null)
+            {
+                var current = meter.Current;
+                view.Draw(e.Graphics,logicalWidth,current,open,mini || logicalWidth < 295,meter.Pin != null,hover,
+                    animate ? (frame.Ready != current.Ready ? 0 : phase.ElapsedMilliseconds) : 7500);
+                if (!ready && current.Ready) { App.Painted.Set(); ready = true; }
             }
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); }
@@ -308,7 +372,7 @@ namespace Ciallo
         protected override void Dispose(bool disposing)
         {
             if (disposing) {
-                tick.Dispose(); tray.Visible = false;
+                tick.Dispose(); motion.Dispose(); tray.Visible = false;
                 if (tray.Icon != null) tray.Icon.Dispose();
                 tray.Dispose(); menu.Dispose(); tips.Dispose();
                 if (view != null) view.Dispose();

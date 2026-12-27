@@ -12,6 +12,68 @@ class RenderTests
         return new Tokens { input_tokens=n, cached_input_tokens=hit, cache_write_input_tokens=0,
             output_tokens=output, reasoning_output_tokens=reasoning, total_tokens=n+output };
     }
+    static Bitmap Frame(int w, bool open, float scale, bool dark, Snapshot sample, long ms)
+    {
+        int h = View.BarHeight + (open ? View.PanelHeight : 0);
+        var image = new Bitmap((int)Math.Round(w*scale), (int)Math.Round(h*scale),PixelFormat.Format24bppRgb);
+        using (var canvas = Graphics.FromImage(image))
+        using (var renderer = new View(scale,dark))
+            renderer.Draw(canvas,w,sample,open,w<=222,false,false,ms);
+        return image;
+    }
+    static bool Same(Bitmap a, Bitmap b)
+    {
+        for (int y=0; y<a.Height; y++)
+        for (int x=0; x<a.Width; x++)
+            if (a.GetPixel(x,y) != b.GetPixel(x,y)) return false;
+        return true;
+    }
+    static void Waiting(string dest, Snapshot ready)
+    {
+        var syncing = new Snapshot { Selecting=false };
+        var waiting = new Snapshot(ready.Session,new Meter { Running=true });
+        var stale = new Snapshot(ready.Session,new Meter { Running=true, Last=ready.Data.Last,
+            Total=ready.Data.Total, Steps=72, FirstMs=1234, Window=5000 });
+        using (var clean=Frame(426,true,1,true,waiting,470))
+        using (var hidden=Frame(426,true,1,true,stale,470))
+        using (var later=Frame(426,true,1,true,waiting,940))
+        {
+            if (!Same(clean,hidden)) throw new Exception("Waiting panel exposed stale fields.");
+            if (Same(clean,later)) throw new Exception("Animation did not advance.");
+        }
+        int count=0;
+        foreach (bool dark in new[] {true,false})
+        foreach (float scale in new[] {1f,1.25f,1.5f,2f})
+        foreach (int w in new[] {198,222,307,425,325,426})
+        foreach (var s in new[] {syncing, waiting, new Snapshot(), new Snapshot { Error="暂时读不到用量" }})
+        {
+            using (var b=Frame(w,w==325 || w==426,scale,dark,s,820))
+            {
+                if (s==syncing && (scale==1 || (scale==1.5f && w==325)))
+                    b.Save(Path.Combine(dest,(dark?"night":"day")+"-sync-"+w+"-"+(int)(scale*100)+".png"),ImageFormat.Png);
+                count++;
+            }
+        }
+        using (var sheet = new Bitmap(898,504))
+        using (var canvas = Graphics.FromImage(sheet))
+        {
+            canvas.Clear(Color.FromArgb(225,230,228));
+            for (int i=0;i<2;i++)
+            {
+                int x=16+i*440;
+                using (var b=Frame(426,true,1,i==0,i==0?syncing:ready,685))
+                    canvas.DrawImageUnscaled(b,x,14);
+                using (var b=Frame(425,false,1,i==0,waiting,620))
+                    canvas.DrawImageUnscaled(b,x,402);
+                using (var b=Frame(222,false,1,i==0,syncing,170))
+                    canvas.DrawImageUnscaled(b,x,439);
+                using (var b=Frame(198,false,1,i==0,new Snapshot { Error="暂时读不到用量" },7500))
+                    canvas.DrawImageUnscaled(b,x+228,439);
+            }
+            sheet.Save(Path.Combine(dest,"preview.png"),ImageFormat.Png);
+        }
+        Console.WriteLine("{0} waiting layouts, animated frames and stale-data mask passed.",count);
+    }
     static void Main(string[] args)
     {
         var d = new Meter { Last=Tokens(60128,57920,376,102), Turn=Tokens(319744,299648,2396,640),
@@ -42,5 +104,6 @@ class RenderTests
             }
         }
         Console.WriteLine("40 layout renders completed.");
+        Waiting(args[0],sample);
     }
 }
