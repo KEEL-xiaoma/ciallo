@@ -79,6 +79,12 @@ internal static class TitleTests
         string label = SessionLabels.Menu(a,false,null);
         Check(label=="固定  海报 && 图标  ·  02/01 13:25  ·  a1b2c3", "literal ampersand and unambiguous time");
         Check(SessionLabels.Menu(b,false,null)!=label, "same title and minute, different ID");
+        Check(SessionLabels.Panel(a,false)=="海报 & 图标", "panel uses only the human-readable name");
+        Check(SessionLabels.Panel(a,false)==SessionLabels.Panel(b,false), "IDs never leak into duplicate titles");
+        Check(SessionLabels.Panel(a,true)=="名称已隐藏", "private header never reveals name or ID");
+        Check(SessionLabels.Panel(new Session { Id=A },false)=="暂无名称" &&
+            SessionLabels.Panel(new Session { Id=B, Name="   " },false)=="暂无名称", "missing name without ID fallback");
+        Check(SessionLabels.Panel(null,false)=="Ciallo", "no session while selecting");
         Check(SessionLabels.Tip(a,false)=="海报 & 图标  ·  a1b2c3", "tooltip needs no shortcut escaping");
         Check(SessionLabels.Menu(a,true,null)=="固定  02/01 13:25  ·  a1b2c3" &&
             SessionLabels.Tip(a,true)=="a1b2c3" && SessionLabels.Name(a,true)==null, "hide across surfaces");
@@ -118,10 +124,12 @@ internal static class TitleTests
             var old = monitor.Current;
             File.AppendAllText(index,Row(A,"海报修订"),Utf8);
             Await(() => monitor.Current.Ready && monitor.Current.Session.Name=="海报修订","rename with no new usage");
+            Check(SessionLabels.Panel(monitor.Current.Session,false)=="海报修订","renamed title in active panel");
             Check(old.Session.Name=="海报" && monitor.Current.Data.Turn.input_tokens==112 &&
                 monitor.Current.Data.Steps==1, "rename preserves token accounting and previous frame");
             monitor.Pin=B;
             Await(() => monitor.Current.Session!=null && monitor.Current.Session.Name=="图标","show title while waiting");
+            Check(SessionLabels.Panel(monitor.Current.Session,false)=="图标","pending title switches with UUID");
             monitor.Follow(A);
             File.AppendAllText(index,Row(B,"海报修订"),Utf8);
             Await(() => monitor.Current.Session!=null && monitor.Current.Session.Name=="海报修订","pinned rename without usage");

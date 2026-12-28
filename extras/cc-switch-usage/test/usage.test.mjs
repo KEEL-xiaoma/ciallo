@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
-import { apply, inspect, restore, script, stock, managed, stopAuto, undoAll, autoState } from '../lib.mjs';
+import { apply, inspect, restore, script, stock, managed, stopAuto, undoAll, autoState, reportStatus } from '../lib.mjs';
 
 import { siteSQL } from '../site.mjs';
 import { verify, verdict } from '../verify.mjs';
@@ -101,6 +101,25 @@ function fixture(t) {
 }
 
 const snapshot = db => db.prepare('SELECT * FROM providers ORDER BY rowid').all();
+test('an unchanged script re-tagged general is visible but never re-adopted or overwritten', t => {
+  const db = fixture(t);
+  apply(db, 'all', () => {}, true);
+  db.exec("UPDATE providers SET meta=json_set(meta,'$.usage_script.templateType','general') WHERE app_type='dsh'");
+  const before = snapshot(db);
+  const [row] = inspect(db, 'dsh');
+  assert.equal(row.status, 'custom');
+  assert.equal(reportStatus(row), 'retagged');
+  assert.equal(apply(db, 'all', assert.fail, true), 0);
+  assert.equal(autoState(db), 'on');
+  assert.deepEqual(snapshot(db), before);
+  const u = JSON.parse(row.usage);
+  for (const change of [{enabled:false}, {code:u.code+' '}, {apiKey:'fixture'},
+    {templateType:'custom'}, {language:'other'}]) {
+    assert.equal(reportStatus({...row,usage:JSON.stringify({...u, ...change})}), 'custom');
+  }
+  undoAll(db);
+  assert.equal(inspect(db,'dsh')[0].usage, row.usage);
+});
 test('only exact enabled templates change, backup is minimal, repeated installs do nothing', t => {
   const db = fixture(t), before = snapshot(db);
   const expected = inspect(db,'codex').filter(r => r.status === 'repair').map(r => r.id);

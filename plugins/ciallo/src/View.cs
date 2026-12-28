@@ -125,33 +125,28 @@ namespace Ciallo
                 string state = d.Aborted ? "已中断" : d.Running ? "生成中" : "已完成";
                 status = state + "  ·  " + d.Steps + " 步";
             }
-            string name = SessionLabels.Name(s.Session, hideTitles);
-            if (!String.IsNullOrEmpty(name))
+            // Scope and progress stay on the left. The conversation name
+            // owns the top right, even while waiting for the first token.
+            bool hasName = !String.IsNullOrWhiteSpace(SessionLabels.Name(s.Session, hideTitles));
+            string name = SessionLabels.Panel(s.Session, hideTitles);
+            int room = w - 100;
+            if (hasName && (name != lastName || room != lastRoom))
             {
-                // Reserve the ID independently so a long title can never push
-                // the only unambiguous identifier out of a narrow panel.
-                int room = w-98;
-                if (name != lastName || room != lastRoom)
+                using (var format = new StringFormat(StringFormat.GenericTypographic))
                 {
-                    using (var format = new StringFormat(StringFormat.GenericTypographic))
-                    {
-                        format.FormatFlags = StringFormatFlags.NoWrap;
-                        fittedName = SessionLabels.Fit(name, 48, candidate =>
-                            g.MeasureString(candidate, title, 32767, format).Width <= Px(room-3));
-                    }
-                    lastName = name;
-                    lastRoom = room;
+                    format.FormatFlags = StringFormatFlags.NoWrap;
+                    fittedName = SessionLabels.Fit(name, 48, candidate =>
+                        g.MeasureString(candidate, title, 32767, format).Width <= Px(room-3));
                 }
-                Label(fittedName, title, ink, 16, 5, room, 21);
-                Label(s.Session.ShortId, normal, gray, w-77, 5, 61, 21, true);
-                Label(scope, small, pinned ? accent : gray, 16, 25, 55, 17);
-                Label(status, small, gray, 75, 25, w-91, 17);
-                return;
+                lastName = name;
+                lastRoom = room;
             }
-            Label(scope, title, ink, 16, 9, 72, 24);
-            Label(status, small, gray, 94, 10, w-226, 24);
-            string source = s.Session == null ? "Ciallo" : "Ciallo  ·  " + s.Session.ShortId;
-            Label(source, small, gray, w-132, 10, 116, 24, true);
+            if (!hasName) lastName = fittedName = null;
+            int y = s.Ready ? 5 : 10;
+            Label(scope, strong, pinned ? accent : ink, 16, y, 60, 21);
+            Label(hasName ? fittedName : name, hasName ? title : normal,
+                hasName ? ink : gray, 84, y, room, 21, true);
+            if (s.Ready) Label(status, small, gray, 16, 25, w-32, 17);
         }
 
         private void Center(string text, Font font, Color color, int w, int y, int h)

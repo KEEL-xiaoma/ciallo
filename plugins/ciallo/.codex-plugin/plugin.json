@@ -1,6 +1,6 @@
 {
   "name": "ciallo",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Windows 版 Codex 本地用量条。按会话名固定对话，查看缓存、速度、上下文和每轮 token 用量，录屏时可隐藏名称。",
   "author": { "name": "KEEL-xiaoma" },
   "homepage": "https://github.com/KEEL-xiaoma/ciallo",
@@ -11,7 +11,7 @@
   "interface": {
     "displayName": "Ciallo",
     "shortDescription": "在 Codex 窗口底部查看缓存、速度和上下文",
-    "longDescription": "跟随当前 Codex 对话。右键按名称和短 ID 固定会话，单击对比最近请求、本轮与整个会话。可隐藏名称，仅从本机记录读取数据。",
+    "longDescription": "展开用量条，右上角显示对话名。悬停查看短编号，右键固定对话或隐藏名称。单击对比最近请求、本轮与整个会话的用量。仅读取本机记录。",
     "developerName": "KEEL-xiaoma",
     "category": "Productivity",
     "brandColor": "#169477",

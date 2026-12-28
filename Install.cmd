@@ -6,8 +6,8 @@ where codex.exe >nul 2>&1
 if errorlevel 1 goto nocli
 set "data=%LOCALAPPDATA%\Ciallo"
 if not exist "%data%" mkdir "%data%"
-if not exist "%data%\Ciallo-1.1.1.exe" (
-  call "plugins\ciallo\scripts\build.cmd" "%data%\Ciallo-1.1.1.exe"
+if not exist "%data%\Ciallo-1.1.2.exe" (
+  call "plugins\ciallo\scripts\build.cmd" "%data%\Ciallo-1.1.2.exe"
   if errorlevel 1 goto failed
 )
 codex.exe plugin marketplace add .

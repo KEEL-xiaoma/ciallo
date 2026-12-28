@@ -81,18 +81,25 @@ class RenderTests
             var shorter = new Snapshot(new Session { Id=ready.Session.Id, Name="封面排版" },data);
             var different = new Snapshot(new Session { Id="00000000-0000-0000-0000-000000123abc", Name=longName },data);
             int right = (int)Math.Round(72*scale);
-            var idArea = new Rectangle((int)Math.Round(width*scale)-right,0,right,(int)Math.Round(25*scale));
+            var nameArea = new Rectangle((int)Math.Round(width*scale)-right,0,right,(int)Math.Round(35*scale));
+            var scopeArea = new Rectangle(0,0,(int)Math.Round(80*scale),(int)Math.Round(41*scale));
             using (var standard=Frame(width,true,scale,dark,original,685,false,true))
             using (var shown=Frame(width,true,scale,dark,named,685,false,true))
             using (var hidden=Frame(width,true,scale,dark,named,685,true,true))
             using (var alternate=Frame(width,true,scale,dark,shorter,685,false,true))
             using (var another=Frame(width,true,scale,dark,different,685,false,true))
+            using (var privateOther=Frame(width,true,scale,dark,shorter,685,true,true))
+            using (var hiddenID=Frame(width,true,scale,dark,different,685,true,true))
+            using (var noID=Frame(width,true,scale,dark,new Snapshot(new Session {Id=different.Session.Id},data),685,false,true))
             {
-                if (!Same(standard,hidden)) throw new Exception("Hidden title leaked into panel.");
-                if (SameArea(shown,alternate,new Rectangle(0,0,shown.Width-right,idArea.Height)))
-                    throw new Exception("Header did not display the current name.");
-                if (!SameArea(shown,alternate,idArea) || SameArea(shown,another,idArea))
-                    throw new Exception("ID region was clipped or overlapped by the title.");
+                if (!Same(privateOther,hidden) || !Same(hiddenID,hidden) || Same(shown,hidden))
+                    throw new Exception("Private panel should hide both names and identifiers.");
+                if (SameArea(shown,alternate,nameArea) || SameArea(alternate,standard,nameArea))
+                    throw new Exception("Expected the conversation name at the right edge.");
+                if (!SameArea(shown,alternate,scopeArea) || !SameArea(shown,standard,scopeArea))
+                    throw new Exception("The title overlapped the conversation mode or status.");
+                if (!Same(shown,another) || !Same(standard,noID))
+                    throw new Exception("An ID changed the pixels of the details panel.");
                 int below = (int)Math.Ceiling(43*scale);
                 if (!SameArea(shown,hidden,new Rectangle(0,below,shown.Width,shown.Height-below)))
                     throw new Exception("Name changed usage table or waiting content.");
@@ -126,7 +133,7 @@ class RenderTests
             }
             sheet.Save(Path.Combine(dest,"title-preview.png"),ImageFormat.Png);
         }
-        Console.WriteLine("{0} title layouts passed hidden-state, stable-ID and content pixel checks.",count);
+        Console.WriteLine("{0} title layouts passed top-right name, privacy and content pixel checks.",count);
     }
     static void Waiting(string dest, Snapshot ready)
     {

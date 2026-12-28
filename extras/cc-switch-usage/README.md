@@ -6,11 +6,15 @@
 
 ## 安装
 
-Windows 用户在仓库根目录双击 [CC-Switch.cmd](../../CC-Switch.cmd)，需要带 `node:sqlite` 的 Node.js 22.13 或更新版本，推荐 Node.js 24 LTS 或更新版。无需 npm 安装。安装完成后，余额查询和自动接入都不依赖 Node.js 进程。
+Windows 用户先全部解压，双击根目录的 [CC-Switch.cmd](../../CC-Switch.cmd)。打开时只读检查，显示匹配数量和规则状态。按 2 再按 Y 开启自动接入。已接入且余额正常时可以按 0 退出。打开 CC Switch 对应应用的供应商列表，点击卡片上的余额可重新查询。
+
+Windows x64 试用包已含独立 Node.js。源码版需要带 `node:sqlite` 的 Node.js 22.13 或更新版本，推荐 24 LTS 或更新版。无需 npm 安装。安装完成后，余额查询和自动接入都不依赖 Node.js 进程。
+
+根目录菜单的选项 2 至 6 会要求确认，按 N 或 60 秒未确认都会取消。以下命令行及子目录中的开发脚本直接执行指定操作，普通用户只需使用根目录入口。
 
 | 选项 | 用途 | 对本机的影响 |
 | --- | --- | --- |
-| 1 | 只读检查 | 显示符合条件的条目、处理计划与规则状态 |
+| 1 | 只读明细 | 显示供应商名称、处理计划与规则状态。分享截图前注意遮挡 |
 | 2 | 自动接入 | 备份后处理已有条目，添加新增、编辑和改址三条 SQLite 触发器 |
 | 3 | 一次性修复 | 只处理现有条目，不新增规则。已开启的规则保持原样 |
 | 4 | 联网验证 | 对匹配条目的供应商密钥去重，每把只向原站发一次 GET。只打印各应用的结果和数量 |
@@ -21,7 +25,20 @@ Windows 用户在仓库根目录双击 [CC-Switch.cmd](../../CC-Switch.cmd)，�
 
 ### 只用单条脚本
 
-没有 Node.js 时，可以在 CC Switch 的额度查询编辑器中粘贴 [providers/lacanien.js](providers/lacanien.js) 全文。保留 `{{baseUrl}}` 和 `{{apiKey}}` 占位符，使用原有凭据。这个方法只作用于当前配置。
+无需 Node.js。用记事本打开 [providers/lacanien.js](providers/lacanien.js)，复制全文。在卡片的「⋯ → 配置用量查询」里先备份原脚本，启用用量查询，粘贴到脚本编辑器。保留 `{{baseUrl}}` 和 `{{apiKey}}` 占位符，使用原有凭据。「测试脚本」会向原站查询一次。确认后保存。这个方法只作用于当前配置，撤销时请自行恢复旧脚本。
+
+### 核对试用包
+
+试用包的 `runtime/node.exe` 取自 [Node.js v26.13.0 官方 Windows x64 发行包](https://nodejs.org/dist/v26.13.0/node-v26.13.0-win-x64.zip)。许可证见随包的 `runtime/LICENSE`。可在独立打开的 [Node.js 官方校验清单](https://nodejs.org/dist/v26.13.0/SHASUMS256.txt) 中对照 `win-x64/node.exe`，也可以从文件属性查看 OpenJS Foundation 的数字签名。签名只覆盖该运行时。社区脚本与自编译的用量栏没有发布者签名。
+
+在解压目录打开 PowerShell 运行以下命令即可核验，无需先启动脚本。
+
+```powershell
+Get-FileHash -LiteralPath .\runtime\node.exe -Algorithm SHA256
+Get-AuthenticodeSignature -LiteralPath .\runtime\node.exe | Select-Object Status, SignerCertificate
+```
+
+入口在调用随包运行时前会在本机核对 SHA-256，校验失败会直接停止。运行时不加入系统 PATH，不写注册表。若只希望阅读代码，可从仓库下载不含该运行时的源码 ZIP。
 
 ## 适配和保护范围
 
@@ -50,6 +67,8 @@ node usage.mjs undo
 若只想恢复安装时的一批配置，使用 `node usage.mjs restore "备份文件的完整路径"`，它会先停用自动规则。遇到已改脚本、条目缺失或冲突的同名规则会整批中止，保留当前数据。选项 6 对当前仍带工具标记的条目做批量还原，不清理备份文件。
 
 ## 常见问题
+
+检查器可识别和 2026-12-28 站点一键接入模板相符的脚本。只比对模板摘要，不执行数据库里的代码。若显示“已接入 · 带通用模板标记”，说明脚本与助手安装版逐字相同，额外带有 general 模板标记。安装和撤销仍会保护这两类条目。
 
 | 情况 | 处理方式 |
 | --- | --- |

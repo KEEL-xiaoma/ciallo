@@ -1,5 +1,6 @@
 import { apps, siteSQL, sqlText } from './site.mjs';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 export const script = readFileSync(new URL('./providers/lacanien.js', import.meta.url), 'utf8').trim();
 
@@ -38,6 +39,22 @@ const kindSQL = (meta) => [
   " ELSE 'custom' END"
 ].join('\n');
 const actionable = r => modes.includes(r.mode);
+// Hash of the public one-click template (2026-12-28). No user script executes.
+const oneClick = 'c8117fe0449d77df0b3406ff5ed7e6a06bd71f3e9dd8ee35e98b6306f377c896';
+
+// CC Switch can re-save "general" on an unchanged, previously installed
+// script. Distinguish it in reports without weakening any write/undo guard.
+export function reportStatus(row) {
+  if (row.status !== 'custom') return row.status;
+  const u = JSON.parse(row.usage ?? 'null');
+  if (u?.enabled === true && u.language === 'javascript' && typeof u.code === 'string' &&
+      u.templateType === undefined && Object.keys(u).every(k => protectedKeys.includes(k)) &&
+      createHash('sha256').update(normalized(u.code)).digest('hex') === oneClick) return 'site';
+  if (u?.enabled === true && u.language === 'javascript' && u.templateType === 'general' &&
+      Object.keys(u).every(k => protectedKeys.includes(k)) &&
+      modes.some(mode => u.code === managed(mode))) return 'retagged';
+  return 'custom';
+}
 
 export function inspect(db, app = 'all') {
   if (app !== 'all' && !apps.includes(app)) throw new Error('不支持的应用参数。');

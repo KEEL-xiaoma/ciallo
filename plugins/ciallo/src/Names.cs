@@ -171,6 +171,15 @@ namespace Ciallo
             return hidden || session == null ? null : session.Name;
         }
 
+        // A display label must never participate in session selection. Keep
+        // the short ID available on demand in the tooltip and pin menu only.
+        internal static string Panel(Session session, bool hidden)
+        {
+            if (session == null) return "Ciallo";
+            if (hidden) return "名称已隐藏";
+            return String.IsNullOrWhiteSpace(session.Name) ? "暂无名称" : session.Name;
+        }
+
         internal static string Menu(Session session, bool hidden, Func<string,bool> fits)
         {
             string suffix = session.Modified.ToLocalTime().ToString("MM/dd HH:mm",

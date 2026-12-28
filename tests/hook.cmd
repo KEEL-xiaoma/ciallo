@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 if "%~1"=="" exit /b 2
 set "LOCALAPPDATA=%~f1\hook-fixture"
 set "app=%LOCALAPPDATA%\Ciallo"
-set "exe=%app%\Ciallo-1.1.1.exe"
+set "exe=%app%\Ciallo-1.1.2.exe"
 mkdir "%app%"
 if errorlevel 1 exit /b 1
 rem The tray writes a mark with no newline. The stop script writes CRLF.
