@@ -35,7 +35,7 @@ internal static class SwitchTests
         if (sqlite3_open16(path, out db) != 0) throw new Exception("Test database");
         try
         {
-            if (sqlite3_exec(db, Utf8.GetBytes(sql+"\0"), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) != 0)
+            if (sqlite3_exec(db, Utf8.GetBytes("PRAGMA journal_mode=MEMORY;"+sql+"\0"), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) != 0)
                 throw new Exception("Test SQL");
         }
         finally { sqlite3_close(db); }
@@ -63,14 +63,13 @@ internal static class SwitchTests
 
     public static void Main()
     {
-        string home = Path.Combine(Path.GetTempPath(), "ciallo-测试-" + Guid.NewGuid().ToString("N"));
+        string home = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "切换-" + Guid.NewGuid().ToString("N"));
         string dir = Directory.CreateDirectory(Path.Combine(home,"sessions","2026","12","12")).FullName;
         string db = Path.Combine(home, ".codex-global-state.sqlite");
         string a = Guid.NewGuid().ToString(), b = Guid.NewGuid().ToString(), c = Guid.NewGuid().ToString();
         string first = Path.Combine(dir,"rollout-"+a+".jsonl");
         string second = Path.Combine(dir,"rollout-"+b+".jsonl");
         string third = Path.Combine(dir,"rollout-"+c+".jsonl");
-        try
         {
             Check(DesktopRoute.Parse(Json(a.ToUpperInvariant())) == a, "canonical route");
             foreach (string bad in new[] { null, "{", "{}", "null", "[]", Json(a+"/other"), Json("../"+b),
@@ -127,13 +126,12 @@ internal static class SwitchTests
                 Check(reader.Current.Selecting && !reader.Current.Ready && reader.Current.Session == null, "unknown clears immediately");
                 reader.Follow(a);
                 Await(() => Shows(reader.Current,a,111),"return after no selection");
-                File.Delete(first);
-                Await(() => !reader.Current.Ready && reader.Current.Session == null,"deleted target hidden");
+                File.Move(first,first+".saved");
+                Await(() => !reader.Current.Ready && reader.Current.Session == null,"unavailable target hidden");
                 File.WriteAllText(first,Header(a)+Start("new")+Usage(555),Utf8);
                 Await(() => Shows(reader.Current,a,555),"replaced target reloaded");
             }
         }
-        finally { Directory.Delete(home, true); }
         Console.WriteLine("{0} route and switching checks passed.", checks);
     }
 }

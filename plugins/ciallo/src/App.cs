@@ -8,6 +8,10 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using Timer = System.Windows.Forms.Timer;
 
+[assembly: System.Reflection.AssemblyTitle("Ciallo")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+
 namespace Ciallo
 {
     internal static class App
@@ -21,6 +25,13 @@ namespace Ciallo
         public sealed class HookInput { public string session_id { get; set; } }
         internal static EventWaitHandle Reveal, Stop, Painted;
 
+        internal static bool Paused(string file)
+        {
+            try { return File.Exists(file) && File.ReadAllText(file).Trim() == "paused"; }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
         private static bool Signal(string name)
         {
             EventWaitHandle h;
@@ -28,9 +39,25 @@ namespace Ciallo
             using (h) h.Set();
             return true;
         }
+        // Respect a running v1 instance. Only an explicit upgrade asks it to
+        // exit, and waits for its mutex instead of sleeping for a fixed time.
+        private static void StopForUpgrade()
+        {
+            Mutex active;
+            if (!Mutex.TryOpenExisting(Key, out active)) return;
+            using (active)
+            {
+                if (!Signal(".stop")) throw new InvalidOperationException("Ciallo is starting");
+                try {
+                    if (!active.WaitOne(5000)) throw new TimeoutException();
+                }
+                catch (AbandonedMutexException) { } // Previous instance exited.
+                active.ReleaseMutex();
+            }
+        }
         private static void Hook()
         {
-            if (File.Exists(Pause)) return;
+            if (Paused(Pause)) return;
             // Only a valid desktop hook can start the strip. A submission from
             // another window or a background task must never select the target.
             var input = new JavaScriptSerializer { MaxJsonLength = 4194304 }.Deserialize<HookInput>(Console.In.ReadToEnd());
@@ -52,8 +79,9 @@ namespace Ciallo
                 Directory.CreateDirectory(Folder);
                 if (command == "--hook") { Hook(); return 0; }
                 if (command == "--quit") { Signal(".stop"); return 0; }
-                if (command == "--resident" && File.Exists(Pause)) return 0;
-                if (command == "--show" && File.Exists(Pause)) File.Delete(Pause);
+                if (command == "--upgrade") { StopForUpgrade(); command = "--show"; }
+                if (command == "--resident" && Paused(Pause)) return 0;
+                if (command == "--show" && Paused(Pause)) File.WriteAllText(Pause, "resumed");
                 bool owner;
                 using (var singleton = new Mutex(true, Key, out owner))
                 {
@@ -79,7 +107,7 @@ namespace Ciallo
             catch (Exception e)
             {
                 if (command == "--hook") return 0; // a display failure must never block a prompt
-                if (command == "--show")
+                if (command == "--show" || command == "--upgrade")
                     MessageBox.Show("Ciallo 无法启动 (" + e.GetType().Name + ")。请重新运行安装程序。", "Ciallo");
                 return 1;
             }
@@ -98,11 +126,12 @@ namespace Ciallo
         private int hostVersion;
         private bool probing;
         private readonly bool animate = Placement.MotionAllowed();
-        private readonly ContextMenuStrip menu = new ContextMenuStrip();
+        private readonly ContextMenuStrip menu = new ContextMenuStrip { ShowItemToolTips = true };
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ToolTip tips = new ToolTip { InitialDelay = 650, AutoPopDelay = 7000, ShowAlways = true };
         private readonly string settings = Path.Combine(App.Folder, "layout.txt");
-        private bool open, mini, hidden, hover, moving, dark;
+        private readonly string titleSetting = Path.Combine(App.Folder, "hide-titles.txt");
+        private bool open, mini, hidden, hover, moving, dark, hideTitles, headerHover;
         private int dx, dy, theme;
         private Point origin, old;
         private Snapshot frame;
@@ -125,13 +154,14 @@ namespace Ciallo
             DoubleBuffered = true;
             Cursor = Cursors.Hand;
             ReadSettings();
+            hideTitles = TitlePreference.Read(titleSetting);
             tray.Icon = Badge();
             tray.Text = "Ciallo · Codex 用量";
             tray.ContextMenuStrip = menu;
             tray.MouseClick += delegate(object o, MouseEventArgs e) {
                 if (e.Button == MouseButtons.Left) { hidden = !hidden; open = false; RefreshStrip(); }
             };
-            menu.Opening += delegate { BuildMenu(); };
+            menu.Opening += delegate { tips.Hide(this); BuildMenu(); };
             menu.Closed += delegate { RefreshStrip(); };
             motion.Tick += delegate {
                 if (!Visible || frame == null || !animate) { motion.Stop(); return; }
@@ -206,22 +236,66 @@ namespace Ciallo
             menu.Items.Add(action);
             return action;
         }
+        private void ToggleTitles()
+        {
+            hideTitles = !hideTitles;
+            if (hideTitles) HideMenuTitles(menu);
+            tips.Hide(this);
+            tips.SetToolTip(this,"");
+            lastTip = null;
+            UpdateFrame(true);
+            if (!TitlePreference.Save(titleSetting,hideTitles))
+                tray.ShowBalloonTip(4500, "Ciallo", "未能保存名称设置，本次运行仍会生效。", ToolTipIcon.Warning);
+        }
+
+        internal static void HideMenuTitles(ContextMenuStrip target)
+        {
+            foreach (ToolStripItem item in target.Items)
+            {
+                var session = item.Tag as Session;
+                if (session == null) continue;
+                item.Text = SessionLabels.Menu(session,true,null);
+                item.ToolTipText = SessionLabels.Tip(session,true);
+            }
+        }
+
+        // Keep selection tied to the UUID. The rendered text is never parsed
+        // to recover an ID, even for identically named sessions.
+        internal static ToolStripMenuItem PinItem(Session session, bool hide, Font font, int screenWidth,
+            string pinned, Action<string> choose)
+        {
+            var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+            string suffix = SessionLabels.Menu(session,true,null) + "  ·  ";
+            int available = screenWidth - TextRenderer.MeasureText(suffix,font,Size.Empty,flags).Width - 76;
+            int nameWidth = Math.Min(font.Height*17, Math.Max(0,available));
+            string label = SessionLabels.Menu(session, hide, candidate =>
+                TextRenderer.MeasureText(candidate, font, Size.Empty, flags).Width <= nameWidth);
+            var item = new ToolStripMenuItem(label) {
+                Tag = session, Checked = pinned == session.Id, AutoToolTip = false,
+                ToolTipText = SessionLabels.Tip(session,hide)
+            };
+            item.Click += delegate { choose(session.Id); };
+            return item;
+        }
+
         private void BuildMenu()
         {
             for (int i = menu.Items.Count-1; i >= 0; --i) menu.Items[i].Dispose();
             Item(hidden ? "显示用量条" : "隐藏用量条", () => { hidden = !hidden; open = false; }, false);
             Item("精简模式", () => { mini = !mini; open = false; }, mini);
+            Item("隐藏会话名称", ToggleTitles, hideTitles);
             Item("外观 · " + new[] {"跟随系统","浅色","深色"}[theme], () => {
                 theme = (theme + 1) % 3; nextTheme = DateTime.MinValue;
             }, false);
             Item("重置位置", () => { dx = dy = 0; }, false);
             menu.Items.Add(new ToolStripSeparator());
             Item("跟随当前对话", () => { meter.Pin = null; phase.Restart(); }, meter.Pin == null);
+            int screenWidth = Screen.FromPoint(Cursor.Position).WorkingArea.Width;
             foreach (var s in meter.Sessions)
             {
-                var current = s;
-                string name = "固定  " + s.Modified.ToLocalTime().ToString("MM/dd HH:mm") + "  ·  " + s.ShortId;
-                Item(name, () => { meter.Pin = current.Id; phase.Restart(); }, meter.Pin == s.Id);
+                menu.Items.Add(PinItem(s, hideTitles, menu.Font, screenWidth, meter.Pin, id => {
+                    meter.Pin = id; phase.Restart(); lastPaint = DateTime.MinValue;
+                }));
             }
             menu.Items.Add(new ToolStripSeparator());
             Item("退出，手动打开后恢复", () => {
@@ -274,7 +348,7 @@ namespace Ciallo
             {
                 TrackWindow(IntPtr.Zero);
                 motion.Stop();
-                if (Visible) { Hide(); open = false; hover = false; }
+                if (Visible) { Hide(); open = false; hover = false; headerHover = false; }
                 return;
             }
             TrackWindow(window);
@@ -326,9 +400,11 @@ namespace Ciallo
                 motion.Start();
             }
             else motion.Stop();
-            string desc = open ? "" : (meter.Pin == null ? "当前对话" : "固定对话") +
-                (frame.Ready ? "  ·  " + frame.Session.ShortId +
-                    "\n本轮缓存命中率 · 估算速度 · 输入 / 输出 · 上下文占用" : "  ·  " + View.Message(frame)) +
+            string identity = SessionLabels.Tip(frame.Session,hideTitles);
+            string desc = open ? (headerHover && !hideTitles ? identity : "") :
+                (meter.Pin == null ? "当前对话" : "固定对话") +
+                (identity.Length == 0 ? "" : "  ·  " + identity) +
+                (frame.Ready ? "\n本轮缓存命中率 · 估算速度 · 输入 / 输出 · 上下文占用" : "\n" + View.Message(frame)) +
                 "\n单击详情，右键设置";
             if (lastTip != desc) { tips.Hide(this); tips.SetToolTip(this,desc); lastTip = desc; }
             Invalidate();
@@ -340,12 +416,17 @@ namespace Ciallo
             {
                 var current = meter.Current;
                 view.Draw(e.Graphics,logicalWidth,current,open,mini || logicalWidth < 295,meter.Pin != null,hover,
-                    animate ? (frame.Ready != current.Ready ? 0 : phase.ElapsedMilliseconds) : 7500);
+                    animate ? (frame.Ready != current.Ready ? 0 : phase.ElapsedMilliseconds) : 7500, hideTitles);
                 if (!ready && current.Ready) { App.Painted.Set(); ready = true; }
             }
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hover = false;
+            if (headerHover) { headerHover = false; UpdateFrame(true); }
+            Invalidate();
+        }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
@@ -353,7 +434,12 @@ namespace Ciallo
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (!Capture || e.Button != MouseButtons.Left) return;
+            if (!Capture || e.Button != MouseButtons.Left)
+            {
+                bool header = open && e.Y < Px(43);
+                if (headerHover != header) { headerHover = header; UpdateFrame(true); }
+                return;
+            }
             var p = Cursor.Position;
             if (!moving && Math.Abs(p.X-origin.X)+Math.Abs(p.Y-origin.Y) < Px(4)) return;
             moving = true;

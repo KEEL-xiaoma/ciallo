@@ -68,13 +68,12 @@ internal static class UsageTests
         Assert(m.Steps == 3, "ignore non-events and incomplete lines");
         Assert(Fmt.Percent(null) == "—" && Fmt.Percent(0) == "0%" && Fmt.Percent(99.999) == ">99.9%", "format cache");
         Assert(Fmt.Short(999999) == "1M" && Fmt.Count(1024) == "1,024", "format counts");
-        var testRoot = Path.Combine(Path.GetTempPath(), "ciallo-tests-" + Guid.NewGuid().ToString("N"));
+        var testRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "usage-" + Guid.NewGuid().ToString("N"));
         var day = Directory.CreateDirectory(Path.Combine(testRoot,"sessions","2026","06","18"));
         var id = Guid.NewGuid().ToString();
         string path = Path.Combine(day.FullName,"rollout-2026-06-18T13-00-00-" + id + ".jsonl");
         string child = Path.Combine(day.FullName,"rollout-" + Guid.NewGuid() + ".jsonl");
         var utf8 = new UTF8Encoding(false);
-        try
         {
             string header = "{\"type\":\"session_meta\",\"payload\":{\"originator\":\"Codex Desktop\",\"source\":\"vscode\"}}\n";
             File.WriteAllText(path, header + start + "\n" + Event(2,"\"type\":\"custom_tool_call\",\"input\":\"" +
@@ -93,7 +92,6 @@ internal static class UsageTests
             File.WriteAllText(path, "", utf8);
             Assert(tail.Poll() && tail.Data.Turn == null && !tail.Poll(), "truncate to empty invalidates usage");
         }
-        finally { File.Delete(path); File.Delete(child); Directory.Delete(testRoot, true); }
         Console.WriteLine("{0} checks passed.", checks);
         if (args.Length > 0)
         {

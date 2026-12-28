@@ -14,6 +14,9 @@ namespace Ciallo
         private readonly Color bg, edge, ink, gray, accent, tint, track, alert;
         private readonly float scale;
         private Graphics g;
+        private bool hideTitles;
+        private string lastName, fittedName;
+        private int lastRoom;
 
         public static bool IsDark()
         {
@@ -115,12 +118,38 @@ namespace Ciallo
         private void Header(int w, Snapshot s, bool pinned)
         {
             var d = s.Data;
-            Label(pinned ? "固定对话" : "当前对话", title, ink, 16, 9, 72, 24);
+            string scope = pinned ? "固定对话" : "当前对话";
+            string status = "";
             if (s.Ready)
             {
                 string state = d.Aborted ? "已中断" : d.Running ? "生成中" : "已完成";
-                Label(state + "  ·  " + d.Steps + " 步", small, gray, 94, 10, w-226, 24);
+                status = state + "  ·  " + d.Steps + " 步";
             }
+            string name = SessionLabels.Name(s.Session, hideTitles);
+            if (!String.IsNullOrEmpty(name))
+            {
+                // Reserve the ID independently so a long title can never push
+                // the only unambiguous identifier out of a narrow panel.
+                int room = w-98;
+                if (name != lastName || room != lastRoom)
+                {
+                    using (var format = new StringFormat(StringFormat.GenericTypographic))
+                    {
+                        format.FormatFlags = StringFormatFlags.NoWrap;
+                        fittedName = SessionLabels.Fit(name, 48, candidate =>
+                            g.MeasureString(candidate, title, 32767, format).Width <= Px(room-3));
+                    }
+                    lastName = name;
+                    lastRoom = room;
+                }
+                Label(fittedName, title, ink, 16, 5, room, 21);
+                Label(s.Session.ShortId, normal, gray, w-77, 5, 61, 21, true);
+                Label(scope, small, pinned ? accent : gray, 16, 25, 55, 17);
+                Label(status, small, gray, 75, 25, w-91, 17);
+                return;
+            }
+            Label(scope, title, ink, 16, 9, 72, 24);
+            Label(status, small, gray, 94, 10, w-226, 24);
             string source = s.Session == null ? "Ciallo" : "Ciallo  ·  " + s.Session.ShortId;
             Label(source, small, gray, w-132, 10, 116, 24, true);
         }
@@ -253,9 +282,12 @@ namespace Ciallo
             Label(msg,normal,s.Error == null ? gray : alert,w-111,y,98,BarHeight,true);
         }
 
-        public void Draw(Graphics canvas, int width, Snapshot snap, bool open, bool mini, bool pinned, bool hover, long elapsed = 7500)
+        public void Draw(Graphics canvas, int width, Snapshot snap, bool open, bool mini, bool pinned, bool hover,
+            long elapsed = 7500, bool hideNames = false)
         {
             g = canvas;
+            hideTitles = hideNames;
+            if (hideTitles || snap.Session == null) lastName = fittedName = null;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(bg);

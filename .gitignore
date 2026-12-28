@@ -8,3 +8,9 @@
 .env*
 Thumbs.db
 Desktop.ini
+*.db
+*.db-*
+*.sqlite*
+*.log
+cc-switch-usage-backups/
+node_modules/

@@ -88,7 +88,7 @@ namespace Ciallo
 
     public sealed class Session
     {
-        public string Id, File;
+        public string Id, File, Name;
         public DateTime Modified;
         public string ShortId { get { return Id.Substring(Id.Length - 6); } }
 
@@ -130,7 +130,12 @@ namespace Ciallo
     public sealed class Library
     {
         public readonly string Root;
-        public Library(string home) { Root = Path.Combine(home, "sessions"); }
+        internal readonly NameIndex Titles;
+        public Library(string home)
+        {
+            Root = Path.Combine(home, "sessions");
+            Titles = new NameIndex(home);
+        }
 
         private IEnumerable<FileInfo> Files(DirectoryInfo dir, int depth)
         {
@@ -163,7 +168,7 @@ namespace Ciallo
                 result.Add(session);
                 if (result.Count >= 7 && found) break;
             }
-            return result;
+            return Titles.Attach(result);
         }
     }
 
@@ -297,10 +302,22 @@ namespace Ciallo
                         }
                         loaded = version;
                     }
+                    else
+                    {
+                        var named = library.Titles.Attach(Sessions);
+                        if (version != revision) continue;
+                        if (named != Sessions)
+                        {
+                            Sessions = named;
+                            active = target == null ? null : named.FirstOrDefault(x => x.Id == target);
+                        }
+                    }
                     if (active != null && tail != null)
                     {
                         bool changed = tail.Poll(() => stopping || version != revision);
-                        if (changed || Current.Session == null) Publish(version, new Snapshot(active, tail.Data));
+                        var previous = Current.Session;
+                        if (changed || previous == null || previous.Name != active.Name)
+                            Publish(version, new Snapshot(active, tail.Data));
                     }
                 }
                 catch (Exception ex)

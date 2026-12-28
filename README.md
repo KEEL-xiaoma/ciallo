@@ -1,29 +1,52 @@
 # Ciallo
 
-Ciallo 是 Windows 版 Codex 的本地用量悬浮窗。它跟随当前对话，显示缓存命中率、输出速度、输入和输出 token 及上下文占用。单击可对比最近请求、本轮和整个会话。
+**在 Codex 里看当前对话用了多少，在 CC Switch 里看 Lacanien 还剩多少。**
 
-![切换对话时，旧用量清空，星轨出现，随后显示新对话的统计](docs/switch.gif)
+Ciallo 是一条跟随 Windows 版 Codex 的本地用量栏。右键按会话名固定对话，单击对比最近请求、本轮和整个会话的缓存命中、速度与 token 用量。需要录屏时，可以一键隐藏会话名。
 
-*深浅两种外观使用同一组模拟数据。同步时长由本地记录决定。*
+[下载源码 ZIP](https://github.com/KEEL-xiaoma/ciallo/archive/refs/heads/main.zip) · [用量怎么算](#这些数字怎么读) · [CC Switch 接入说明](extras/cc-switch-usage/README.md)
 
-<details>
-<summary>查看展开后的用量面板（模拟数据）</summary>
+![左侧为当前对话，中间为固定的长标题，右侧为隐藏名称的效果](docs/title-preview.png)
 
-![Ciallo 用量栏](docs/strip.png)
+*三种显示方式使用同一组模拟数据。长标题优先省略名称，保留 ID 末六位。*
 
-![Ciallo 用量面板，展示三个统计范围](docs/details.png)
+## 选你需要的功能
 
-</details>
+下载并解压到打算保留的目录，两个功能独立安装。
 
-## 安装
+| 想做什么 | 打开哪个文件 | 运行条件 |
+| --- | --- | --- |
+| 先试用 Codex 用量条 | [Start.cmd](Start.cmd) | Windows 10 / 11，.NET Framework 4.8 |
+| 让用量条随本地 Codex 对话启动 | [Install.cmd](Install.cmd) | 有 Codex CLI 时安装本地插件，否则启动独立模式 |
+| 在 CC Switch 里自动接入 Lacanien 余额 | [CC-Switch.cmd](CC-Switch.cmd) → 先选 1 检查，再选 2 安装 | 已配置 CC Switch，安装工具需要 Node.js 22.13+，推荐当前 LTS |
 
-支持 Windows 10 / 11、.NET Framework 4.8 和有本地会话记录的 Codex 桌面端。
+用量条不需要 API 密钥，也不会发起联网请求。`CC-Switch.cmd` 是可选的配套工具。安装用量条不会修改 CC Switch，安装余额脚本也不会启动悬浮窗。
 
-1. [下载源码 ZIP](https://github.com/KEEL-xiaoma/ciallo/archive/refs/heads/main.zip)，解压到打算保留的目录。
-2. 双击 **Install.cmd**。它会用系统自带的 C# 编译器在当前用户目录构建程序，通过 Codex CLI 安装本地插件，并启动用量栏。
-3. 切回 Codex，打开一个本地对话。如果客户端提示审核插件钩子，可以先查看 [hooks.json](plugins/ciallo/hooks/hooks.json)。新安装的钩子可能需要重新打开 Codex 才会加载。
+## 用量条
 
-只想试用时，双击 **Start.cmd**。独立模式无需安装插件。找不到 Codex CLI 时，安装脚本也会自动进入独立模式。两种模式都不需要管理员权限、Node.js、Python、额外 API Key 或模型请求。
+**单击**展开或收起，**拖动**调整位置，**右键**选择会话、外观、精简模式或隐藏会话名称。绿色圆点表示正在执行，灰色表示本轮结束。↑ 和 ↓ 显示本轮输入和输出，右侧圆环显示上下文占用。
+
+默认跟随当前对话。切换时先清空旧数字，等新会话写入用量。其他会话在后台运行时不会抢走显示目标。系统关闭动画效果时使用静态图标。
+
+![切换对话后，旧数据清空，星轨出现，新数据就绪](docs/switch.gif)
+
+### 同时打开多个会话
+
+菜单保留名称、时间和 ID 末六位，两个同名会话也能区分。悬停能看到更长的名称。改名后无需再发消息，索引刷新时会同步。录屏前勾选「隐藏会话名称」，菜单、详情和悬停提示会一起隐藏名称。
+
+| 按名称固定 | 隐藏会话名称 |
+| --- | --- |
+| ![示例菜单，两个同名会话有不同的短 ID](docs/menu.png) | ![示例菜单，仅显示时间与短 ID](docs/menu-private.png) |
+
+*图中为相关菜单项的离屏渲染，所有名称和数字均为测试样例。*
+
+- 自动跟随取决于桌面端保存当前导航状态的时间。多窗口可能共用同一条记录。无法识别时可右键固定会话，再选「跟随当前对话」恢复。
+- 切到其他应用时用量栏会隐藏。托盘绿色 C 图标可控制显示和退出。
+- 运行 `Uninstall.cmd` 可停用用量栏并暂停钩子，保留插件文件、偏好和历史记录。运行 `Start.cmd` 恢复。要取消插件注册，可在 Codex 的插件管理界面操作。
+
+### 安装与升级
+
+从源码目录运行 `Install.cmd`。它使用 Windows 自带的 C# 编译器生成当前用户的 `Ciallo-1.1.0.exe`，与旧版文件分开保存。安装成功后由新版通知运行中的旧实例退出，保留已有布局。若客户端提示审核插件钩子，请核对 [hooks.json](plugins/ciallo/hooks/hooks.json)。新钩子可能需要重新打开 Codex 才会加载。
 
 也可以在已有 Codex CLI 的终端里安装 GitHub 版本。
 
@@ -32,26 +55,11 @@ codex plugin marketplace add KEEL-xiaoma/ciallo --ref main
 codex plugin add ciallo@ciallo-local
 ```
 
-### 从旧版升级
+## CC Switch 的 Lacanien 余额
 
-已有的启动脚本会复用本机程序。先在新版源码目录打开 PowerShell，运行 `.\tests\test.cmd`。测试通过后，从托盘右键退出 Ciallo，再在同一目录运行以下命令。位置和外观设置会保留。
+`CC-Switch.cmd` 的选项 2 会为已有配置补上缺失脚本，修复已知通用模板的 404，并在当前数据库加入三条可停用的 SQLite 触发器。之后新增或改址的匹配配置会自动处理。它按实际 HTTPS API 地址匹配，保留手写脚本、明确停用的查询和原有刷新间隔。
 
-```powershell
-$folder = Join-Path $env:LOCALAPPDATA 'Ciallo'
-Copy-Item -LiteralPath '.\.build\Ciallo.exe' -Destination (Join-Path $folder 'Ciallo-1.0.0.exe') -ErrorAction Stop
-.\Start.cmd
-```
-
-## 使用
-
-- **单击**展开明细，再点一次收起。悬停显示简短说明。**拖动**能调整位置。
-- **右键**切换精简模式、跟随系统 / 浅色 / 深色、重置位置，或按时间和会话 ID 末六位固定会话。
-- 绿色圆点表示正在执行，灰色表示本轮已结束。↑ 和 ↓ 是本轮输入、输出 token。右侧圆环表示上下文占用。
-- 默认**跟随当前对话**。桌面端更新本地对话标识后，用量条会清空旧数字，等对应会话上报用量。后台任务写入不会切走当前对话。展开面板左上角显示「当前对话」或「固定对话」。
-- 同步时显示本地矢量星轨，收到数据就显示，长时间等待会停止动画。关闭 Windows 动画效果时使用静态图标。
-- 切换后可能有短暂延迟，取决于桌面端保存导航状态的时间。当前版本使用客户端最后保存的本地路由，多窗口可能共用这一项。无法确定对话时，右键按时间和 ID 末六位固定，之后可选「跟随当前对话」恢复。
-- 切到其他应用时用量栏会隐藏。系统托盘的绿色 C 图标可控制显示和退出。选择退出后，双击 **Start.cmd** 可恢复。
-- 双击 **Uninstall.cmd** 可退出程序、移除本插件和本地市场配置，并清理 Ciallo 的偏好及编译产物。源码目录保留。
+余额仍显示在 CC Switch 里。查询由 CC Switch 使用各自已保存的密钥发往 `https://lacanien.com/v1/usage`。无需新建密钥、代理、开机任务或常驻服务。只想处理一次可选 3。需要了解备份、回滚、适配范围及 401 的处理方式，请读[配套工具说明](extras/cc-switch-usage/README.md)。
 
 ## 这些数字怎么读
 
@@ -66,26 +74,26 @@ Copy-Item -LiteralPath '.\.build\Ciallo.exe' -Destination (Join-Path $folder 'Ci
 | 首 token / 本轮用时 | 采用 `task_complete` 的首字延迟和时长。执行中用本地时钟估计本轮耗时 |
 | 推理、缓存写入、额度 | 只显示服务提供方上报的值。推理 token 单列展示，不重复加进输出。额度可用时在面板底部显示 |
 
-数据随本地 `token_count` 事件刷新。部分中转或自定义模型不会上报所有字段。缺失值显示 —，明确上报的零会显示 0。费用取决于供应商和模型，插件不推算账单。
+Codex 写入 `token_count` 事件时，数字按步骤刷新。生成长回复或等待工具返回期间，数字可能暂时不变。部分中转或自定义模型不会上报所有字段。缺失值显示 —，明确上报的零会显示 0。费用取决于供应商和模型，用量条不估算账单。
 
-## 工作方式与隐私
+## 用量条的工作方式与隐私
 
 这是一个 [Codex 插件](https://developers.openai.com/codex/plugins/build/)和一个原生 Windows 小窗口。用量栏浮在前台 Codex 窗口底部，尝试根据系统提供的编辑框边界对齐。获取不到边界时使用底部居中位置，可手动拖动。它不会改写客户端文件、向网页注入脚本、开启调试端口或代理模型请求。
 
 - 插件通过 [UserPromptSubmit](https://developers.openai.com/codex/hooks/) 启动本机程序。钩子校验会话 UUID，不再以提交提示的会话决定显示目标，不保存提示词或向对话追加文本。
 - 程序使用 Windows 自带的 WinSQLite 只读查询 `%CODEX_HOME%\.codex-global-state.sqlite` 中的 `desktop-last-route-v1`，仅接受 `/local/<UUID>`。缺少该项、多个账户的记录有歧义、找不到文件或格式不支持时，保持等待，可手动固定。
 - 程序只读扫描 `%CODEX_HOME%\sessions`，未设置时使用 `%USERPROFILE%\.codex\sessions`。会话文件本身含有聊天内容。解析器按行筛选会话元数据、时间和用量，不复制会话或写出正文。
-- 程序仅在 `%LOCALAPPDATA%\Ciallo` 下保留编译产物、布局偏好和退出标记。旧版留下的 `session.id` 不再读取。插件运行期间不发起网络请求，不设置开机自启。
+- 名称来自 `%CODEX_HOME%\session_index.jsonl`。按 ID 取最后一条有效记录，仅为菜单里的会话保留内存缓存。为限制开销，最多读取文件末尾 8 MiB，单行上限 32 KiB。缺失、锁定、格式变化或超出范围时回退为短 ID。隐藏开关控制显示，名称不会另存到偏好文件。
+- 程序仅在 `%LOCALAPPDATA%\Ciallo` 下保留编译产物、布局偏好和退出标记。旧版留下的 `session.id` 不再读取。用量条运行期间不发起网络请求，不设置开机自启。
 - 桌面客户端名称、辅助功能树或 JSONL 格式的更新可能影响定位和统计。远程云端任务、浏览器版 ChatGPT 和普通 CLI 会话不在默认范围内。
 
 ## 开发和验证
 
-在 Windows PowerShell 或 PowerShell 7 中，从仓库根目录运行测试。
+在 Windows PowerShell 中，从仓库根目录分别运行两套测试。用量条测试使用虚构会话，覆盖路由、切换、改名、隐私、坏行、缺失索引和多种 DPI，构建结果与样图保留在 `.build`。配套工具测试使用内存数据库，不访问真实账号。
 
 ```powershell
 .\tests\test.cmd
+node --test extras/cc-switch-usage/test/usage.test.mjs
 ```
 
-测试使用虚构数据，覆盖只读路由识别、连续切换、后台写入、固定与恢复、缺失值、缓存加权、轮次边界、分段写入、文件截断、等待画面和多种 DPI 布局。构建和测试结果位于被 Git 忽略的 `.build`。本仓库预览来自同一渲染器的测试样例。
-
-[MIT License](LICENSE) · 独立社区项目，与 OpenAI、DeepSeek 无隶属关系。
+[MIT License](LICENSE) · 独立社区项目，与 OpenAI、DeepSeek、CC Switch 和 Lacanien 无隶属关系。

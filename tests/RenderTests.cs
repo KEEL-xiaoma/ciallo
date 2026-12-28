@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using Ciallo;
 
 class RenderTests
@@ -12,21 +13,120 @@ class RenderTests
         return new Tokens { input_tokens=n, cached_input_tokens=hit, cache_write_input_tokens=0,
             output_tokens=output, reasoning_output_tokens=reasoning, total_tokens=n+output };
     }
-    static Bitmap Frame(int w, bool open, float scale, bool dark, Snapshot sample, long ms)
+    static Bitmap Frame(int w, bool open, float scale, bool dark, Snapshot sample, long ms,
+        bool hide = false, bool pinned = false)
     {
         int h = View.BarHeight + (open ? View.PanelHeight : 0);
         var image = new Bitmap((int)Math.Round(w*scale), (int)Math.Round(h*scale),PixelFormat.Format24bppRgb);
         using (var canvas = Graphics.FromImage(image))
         using (var renderer = new View(scale,dark))
-            renderer.Draw(canvas,w,sample,open,w<=222,false,false,ms);
+            renderer.Draw(canvas,w,sample,open,w<=222,pinned,false,ms,hide);
         return image;
     }
     static bool Same(Bitmap a, Bitmap b)
     {
-        for (int y=0; y<a.Height; y++)
-        for (int x=0; x<a.Width; x++)
-            if (a.GetPixel(x,y) != b.GetPixel(x,y)) return false;
-        return true;
+        return SameArea(a,b,new Rectangle(0,0,a.Width,a.Height));
+    }
+    static bool SameArea(Bitmap a, Bitmap b, Rectangle area)
+    {
+        var first = a.LockBits(area,ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
+        var second = b.LockBits(area,ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
+        try
+        {
+            int length = area.Width*3;
+            var one = new byte[length];
+            var two = new byte[length];
+            for (int row=0; row<area.Height; row++)
+            {
+                Marshal.Copy(IntPtr.Add(first.Scan0, first.Stride*row),one,0,length);
+                Marshal.Copy(IntPtr.Add(second.Scan0, second.Stride*row),two,0,length);
+                for (int i=0; i<length; i++) if (one[i]!=two[i]) return false;
+            }
+            return true;
+        }
+        finally { a.UnlockBits(first); b.UnlockBits(second); }
+    }
+
+    static void Named(string dest, Snapshot ready)
+    {
+        const string longName = "跨年短片校对 · 字幕、节奏与片尾动画的最后一轮调整 🎞️";
+        using (var shared = new View(1f,false))
+        {
+            string id = ready.Session.Id;
+            for (int i=0; i<6; i++)
+            {
+                if (i == 2) id = "00000000-0000-0000-0000-000000123abc";
+                string name = i<2 ? "海报 · 版式与配色" : i==2 ? "片头" : longName;
+                bool hide = i==1;
+                int w = i==4 ? 325 : 426;
+                var frame = new Snapshot(new Session { Id=id, Name=name }, ready.Data);
+                using (var expected=Frame(w,true,1f,false,frame,685,hide))
+                using (var actual = new Bitmap(w,expected.Height,PixelFormat.Format24bppRgb))
+                {
+                    using (var canvas = Graphics.FromImage(actual))
+                        shared.Draw(canvas,w,frame,true,false,false,false,685,hide);
+                    if (!Same(actual,expected)) throw new Exception("Stale title after privacy, route, rename or width change.");
+                }
+            }
+        }
+        int count = 0;
+        foreach (bool dark in new[] {true,false})
+        foreach (float scale in new[] {1f,1.25f,1.5f,2f})
+        foreach (int width in new[] {325,426})
+        foreach (bool waiting in new[] {false,true})
+        {
+            Meter data = waiting ? new Meter { Running=true } : ready.Data;
+            var original = new Snapshot(ready.Session,data);
+            var named = new Snapshot(new Session { Id=ready.Session.Id, Name=longName },data);
+            var shorter = new Snapshot(new Session { Id=ready.Session.Id, Name="封面排版" },data);
+            var different = new Snapshot(new Session { Id="00000000-0000-0000-0000-000000123abc", Name=longName },data);
+            int right = (int)Math.Round(72*scale);
+            var idArea = new Rectangle((int)Math.Round(width*scale)-right,0,right,(int)Math.Round(25*scale));
+            using (var standard=Frame(width,true,scale,dark,original,685,false,true))
+            using (var shown=Frame(width,true,scale,dark,named,685,false,true))
+            using (var hidden=Frame(width,true,scale,dark,named,685,true,true))
+            using (var alternate=Frame(width,true,scale,dark,shorter,685,false,true))
+            using (var another=Frame(width,true,scale,dark,different,685,false,true))
+            {
+                if (!Same(standard,hidden)) throw new Exception("Hidden title leaked into panel.");
+                if (SameArea(shown,alternate,new Rectangle(0,0,shown.Width-right,idArea.Height)))
+                    throw new Exception("Header did not display the current name.");
+                if (!SameArea(shown,alternate,idArea) || SameArea(shown,another,idArea))
+                    throw new Exception("ID region was clipped or overlapped by the title.");
+                int below = (int)Math.Ceiling(43*scale);
+                if (!SameArea(shown,hidden,new Rectangle(0,below,shown.Width,shown.Height-below)))
+                    throw new Exception("Name changed usage table or waiting content.");
+                if (scale == 1.5f || scale == 1f)
+                {
+                    string path = Path.Combine(dest,"title-"+(dark?"night":"day")+"-"+width+"-"+(int)(scale*100));
+                    shown.Save(path+(waiting?"-waiting":"")+".png",ImageFormat.Png);
+                    if (!waiting && width==426) hidden.Save(path+"-hidden.png",ImageFormat.Png);
+                }
+                count++;
+            }
+        }
+        using (var sheet = new Bitmap(1596,572))
+        using (var canvas = Graphics.FromImage(sheet))
+        {
+            canvas.Clear(Color.FromArgb(230,235,233));
+            int x = 25;
+            for (int n=0; n<3; ++n)
+            {
+                var session = new Session { Id=ready.Session.Id, Name=n==0 ? "海报 · 版式与配色" : longName };
+                var sample = new Snapshot(session, ready.Data);
+                using (var b=Frame(n==0?426:325,true,1.4f,n==1,sample,685,n==2,n==1))
+                {
+                    var state = canvas.Save();
+                    using (var outline=View.Round(new Rectangle(x,25,b.Width,b.Height),20))
+                        canvas.SetClip(outline);
+                    canvas.DrawImageUnscaled(b,x,25);
+                    canvas.Restore(state);
+                    x += b.Width+20;
+                }
+            }
+            sheet.Save(Path.Combine(dest,"title-preview.png"),ImageFormat.Png);
+        }
+        Console.WriteLine("{0} title layouts passed hidden-state, stable-ID and content pixel checks.",count);
     }
     static void Waiting(string dest, Snapshot ready)
     {
@@ -105,5 +205,6 @@ class RenderTests
         }
         Console.WriteLine("40 layout renders completed.");
         Waiting(args[0],sample);
+        Named(args[0],sample);
     }
 }
