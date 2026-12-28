@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -56,16 +57,20 @@ namespace Ciallo
         [DllImport(Library, ExactSpelling=true)]
         private static extern int sqlite3_close(IntPtr db);
 
-        public sealed class Navigation { public string route { get; set; } }
         internal static string Parse(string json)
         {
             if (String.IsNullOrEmpty(json) || json.Length > 8192) return null;
             try
             {
                 var parser = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 8 };
-                var target = parser.Deserialize<Navigation>(json);
+                // The desktop has used both "/local/<uuid>" and
+                // {"route":"/local/<uuid>"}. Accept only a top-level value.
+                object target = parser.DeserializeObject(json);
+                var properties = target as IDictionary<string,object>;
+                object route;
+                string path = properties != null && properties.TryGetValue("route", out route)
+                    ? route as string : target as string;
                 const string prefix = "/local/";
-                string path = target == null ? null : target.route;
                 Guid id;
                 if (path != null && path.Length == prefix.Length + 36 &&
                     path.StartsWith(prefix, StringComparison.Ordinal) &&

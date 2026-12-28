@@ -263,3 +263,14 @@ test('verification groups duplicate keys, skips external hosts and never emits b
   assert.equal(verdict(200, '{"isValid":false,"remaining":0}'), '账户或密钥不可用');
   assert.equal(verdict(200, '{"remaining":0}'), '已核实');
 });
+
+test('live verification also checks raw TOML and rejects whitespace embedded inside a domain', async t => {
+  const db = fixture(t);
+  db.prepare('INSERT INTO providers VALUES (?,?,?,?,?,?,NULL)').run('confusing', 'codex', 'irrelevant',
+    JSON.stringify({ config: codex('https://laca nien.com/v1'), auth: {OPENAI_API_KEY: 'never-send-this'} }), '{}', 0);
+  const result = await verify(db, async key => {
+    assert.equal(key, 'private-test');
+    return '已核实';
+  });
+  assert.equal(result.unique, 1);
+});

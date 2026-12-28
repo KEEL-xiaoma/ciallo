@@ -46,13 +46,20 @@ function query(key) {
 }
 
 export async function verify(db, request = query) {
-  const rows = db.prepare('SELECT app_type AS app, ' + credentialSQL() +
+  // The trigger uses a whitespace-insensitive TOML matcher. Recheck the raw
+  // quoted address before making any authenticated diagnostic request.
+  const rows = db.prepare("SELECT app_type AS app, CASE WHEN app_type='codex' " +
+    "THEN json_extract(settings_config,'$.config') END AS toml, " + credentialSQL() +
     ' AS secret FROM providers p WHERE ' + siteSQL() + ' ORDER BY app_type,id').all();
   const results = new Map();
   const report = [];
-  for (const { app, secret } of rows) {
+  for (const { app, secret, toml } of rows) {
     let status = '没有可直接使用的供应商密钥';
-    if (typeof secret === 'string' && /^[\x21-\x7e]{8,1024}$/.test(secret) && !/[{}$]/.test(secret)) {
+    const trusted = app !== 'codex' || (typeof toml === 'string' && toml.split(/\r?\n/).filter(line =>
+      /^\s*base_url\s*=\s*(["'])https:\/\/lacanien\.com(?::443)?(?:\/[a-z0-9._~/-]*)?\1\s*(?:#.*)?$/i.test(line)
+    ).length === 1);
+    if (!trusted) status = '无法确认原站地址';
+    else if (typeof secret === 'string' && /^[\x21-\x7e]{8,1024}$/.test(secret) && !/[{}$]/.test(secret)) {
       if (!results.has(secret)) results.set(secret, await request(secret));
       status = results.get(secret);
     }
@@ -77,6 +84,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         }
         for (const [label, count] of totals) console.log('%s × %d', label, count);
         console.log('共 %d 条配置，去重后查询 %d 次。', report.length, unique);
+        if (report.some(r => r.status === 'HTTP 401' || r.status === 'HTTP 403'))
+          console.log('原站拒绝授权。请到原站核对密钥状态，并在 CC Switch 内更新对应配置。请勿在聊天中发送密钥。');
         if (!report.length || report.some(r => r.status !== '已核实')) process.exitCode = 1;
       } finally {
         db.close();

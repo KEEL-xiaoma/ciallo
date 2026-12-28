@@ -60,6 +60,7 @@ internal static class SwitchTests
         return s.Ready && s.Session.Id == id && s.Data.Turn.input_tokens == n;
     }
     private static string Json(string id) { return "{\"route\":\"/local/" + id + "\"}"; }
+    private static string RouteString(string id) { return "\"/local/" + id + "\""; }
 
     public static void Main()
     {
@@ -72,6 +73,12 @@ internal static class SwitchTests
         string third = Path.Combine(dir,"rollout-"+c+".jsonl");
         {
             Check(DesktopRoute.Parse(Json(a.ToUpperInvariant())) == a, "canonical route");
+            Check(DesktopRoute.Parse(RouteString(a.ToUpperInvariant())) == a, "desktop top-level JSON string");
+            Check(DesktopRoute.Parse("  " + RouteString(b) + "\r\n") == b, "whitespace around saved string");
+            foreach (string bad in new[] { RouteString(a+"/other"), RouteString(Guid.Empty.ToString()),
+                "/local/"+a, RouteString(a).Replace("/local/","/cloud/"), "["+RouteString(a)+"]",
+                "{\"route\":["+RouteString(a)+"]}", "{\"route\":false}", RouteString("../"+b) })
+                Check(DesktopRoute.Parse(bad) == null, "invalid route string or type");
             foreach (string bad in new[] { null, "{", "{}", "null", "[]", Json(a+"/other"), Json("../"+b),
                 Json(Guid.Empty.ToString()), Json(""), Json(a).Replace("/local/","/cloud/"),
                 "{\"row\":"+Json(c)+"}", new string('x',8193) })
@@ -83,6 +90,8 @@ internal static class SwitchTests
                 "INSERT INTO settings VALUES('unrelated','desktop-last-route-v1','"+Json(b)+"');");
             var stamp = File.GetLastWriteTimeUtc(db);
             Check(probe.Check(1) == a && File.GetLastWriteTimeUtc(db)==stamp, "read-only Unicode route lookup");
+            Fixture(db,"UPDATE settings SET value='"+RouteString(b)+"' WHERE scope='electron-owner-atoms:test';");
+            Await(() => probe.Check(1) == b, "route changes from object to string without a prompt");
             Fixture(db,"UPDATE settings SET value='"+Json(c)+"' WHERE scope='electron-owner-atoms:test';");
             Await(() => probe.Check(1) == c, "route changed without a prompt");
             Fixture(db,"INSERT INTO settings VALUES('electron-owner-atoms:other','desktop-last-route-v1','"+Json(b)+"');");

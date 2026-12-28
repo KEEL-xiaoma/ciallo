@@ -46,7 +46,7 @@ Ciallo 是一条跟随 Windows 版 Codex 的本地用量栏。右键按会话名
 
 ### 安装与升级
 
-从源码目录运行 `Install.cmd`。它使用 Windows 自带的 C# 编译器生成当前用户的 `Ciallo-1.1.0.exe`，与旧版文件分开保存。安装成功后由新版通知运行中的旧实例退出，保留已有布局。若客户端提示审核插件钩子，请核对 [hooks.json](plugins/ciallo/hooks/hooks.json)。新钩子可能需要重新打开 Codex 才会加载。
+从源码目录运行 `Install.cmd`。它使用 Windows 自带的 C# 编译器生成当前用户的 `Ciallo-1.1.1.exe`，与旧版文件分开保存。安装成功后由新版通知运行中的旧实例退出，保留已有布局。若客户端提示审核插件钩子，请核对 [hooks.json](plugins/ciallo/hooks/hooks.json)。新钩子可能需要重新打开 Codex 才会加载。
 
 也可以在已有 Codex CLI 的终端里安装 GitHub 版本。
 
@@ -81,7 +81,7 @@ Codex 写入 `token_count` 事件时，数字按步骤刷新。生成长回复�
 这是一个 [Codex 插件](https://developers.openai.com/codex/plugins/build/)和一个原生 Windows 小窗口。用量栏浮在前台 Codex 窗口底部，尝试根据系统提供的编辑框边界对齐。获取不到边界时使用底部居中位置，可手动拖动。它不会改写客户端文件、向网页注入脚本、开启调试端口或代理模型请求。
 
 - 插件通过 [UserPromptSubmit](https://developers.openai.com/codex/hooks/) 启动本机程序。钩子校验会话 UUID，不再以提交提示的会话决定显示目标，不保存提示词或向对话追加文本。
-- 程序使用 Windows 自带的 WinSQLite 只读查询 `%CODEX_HOME%\.codex-global-state.sqlite` 中的 `desktop-last-route-v1`，仅接受 `/local/<UUID>`。缺少该项、多个账户的记录有歧义、找不到文件或格式不支持时，保持等待，可手动固定。
+- 程序使用 Windows 自带的 WinSQLite 只读查询 `%CODEX_HOME%\.codex-global-state.sqlite` 中的 `desktop-last-route-v1`，兼容单独的路径字符串和带 `route` 字段的对象，只接受 `/local/<UUID>`。缺少该项、多个账户的记录有歧义、找不到文件或格式不支持时，保持等待，可手动固定。
 - 程序只读扫描 `%CODEX_HOME%\sessions`，未设置时使用 `%USERPROFILE%\.codex\sessions`。会话文件本身含有聊天内容。解析器按行筛选会话元数据、时间和用量，不复制会话或写出正文。
 - 名称来自 `%CODEX_HOME%\session_index.jsonl`。按 ID 取最后一条有效记录，仅为菜单里的会话保留内存缓存。为限制开销，最多读取文件末尾 8 MiB，单行上限 32 KiB。缺失、锁定、格式变化或超出范围时回退为短 ID。隐藏开关控制显示，名称不会另存到偏好文件。
 - 程序仅在 `%LOCALAPPDATA%\Ciallo` 下保留编译产物、布局偏好和退出标记。旧版留下的 `session.id` 不再读取。用量条运行期间不发起网络请求，不设置开机自启。

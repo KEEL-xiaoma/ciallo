@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 if not defined LOCALAPPDATA exit /b 1
 set "data=%LOCALAPPDATA%\Ciallo"
-set "exe=%data%\Ciallo-1.1.0.exe"
+set "exe=%data%\Ciallo-1.1.1.exe"
 if /i "%~1"=="--hook" if exist "%data%\paused" (
   set "pauseState="
   set /p "pauseState="<"%data%\paused"
